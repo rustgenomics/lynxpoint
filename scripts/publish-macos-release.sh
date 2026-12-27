@@ -25,7 +25,7 @@ if ! git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
   exit 1
 fi
 
-for cmd in cargo rustup gh otool shasum tar; do
+for cmd in cargo rustup gh file otool shasum tar; do
   command -v "${cmd}" >/dev/null 2>&1 || { echo "ERROR: missing required command '${cmd}'" >&2; exit 1; }
 done
 

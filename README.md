@@ -7,27 +7,28 @@ Lynxpoint operates downstream of any binned loop caller (`cooltools dots`, `Must
 ## Features (`lynxpoint refine`)
 
 - **Base-pair anchor summit refinement:** Hybrid 1D distal ($\ge 10\text{ kb}$) $\times$ per-loop 2D KDE ($\sigma = 150\text{ bp}$) summit localization at 10 bp resolution, plus 10-lobe nucleosome-array fine-centering in Micro-C.
-- **Three-regime protocol auto-detection:** Automatically calibrates flanking background and distinguishes:
-  - `intact` — ENCODE4 intact Hi-C and lighter-digested Micro-C ($\pm 40\text{ bp}$ cleavage walls gated by depth-invariant sharpness and FWHM).
+- **Protocol auto-detection (`auto`):** Automatically calibrates flanking background and resolves:
+  - `intact` — ENCODE4 intact Hi-C and lighter-digested Micro-C (inner cleavage walls at $\pm[15, 75)\text{ bp}$ gated by depth-invariant sharpness and FWHM).
   - `microc` — deep mononucleosome Micro-C (zero-shape 10-lobe matched filter combining the central 80 bp sub-nucleosomal CTCF particle with phased $\pm 1$ and $\pm 2$ nucleosomes).
   - `non_mnase` — automatic guardrail for DNase I Hi-C, restriction Hi-C, degraded solid tissues, or global CTCF depletion (suppresses footprint calls while retaining summits, polarity, and four-strand QC).
+  - `dual` — per-anchor fallback when fewer than 20 covered calibration anchors are available.
 - **Functional cohesin extrusion polarity:** Measures distal ($\ge 10\text{ kb}$) rightward-versus-leftward mate asymmetry within $\pm 150\text{ bp}$ of each refined summit (`dist_dir_frac`, `dist_dir_z`, and $|z| \ge 2.0$-gated `inferred_strand`).
 - **Blacklist-free pre-calibration QC:** Evaluates per-loop four-strand uniformity ($\chi^2_3$ + same-strand deviation) and 50 bp spatial pileup dispersion (`--restriction` disables cut-site pileup flags for restriction-enzyme Hi-C/HiChIP/PCHi-C).
-- **Fast, bounded RAM, bit-deterministic:** Pure Rust (`#![forbid(unsafe_code)]`), parallel BGZF inflation via `zlib-rs`, $O(n_{\text{anchors}})$ memory (<1.6 GB RAM), and bit-identical output regardless of `--threads`.
+- **Fast, memory-bounded, thread-deterministic:** Pure Rust (`#![forbid(unsafe_code)]`), parallel BGZF inflation via `zlib-rs`, memory proportional to padded anchor territory (observed peak <1.6 GB RSS on 3.2 billion pairs / 141k loops), and bit-identical output across `--threads` on a given platform.
 
 ## Installation
 
 ### From crates.io
 
 ```bash
-cargo install lynxpoint
+cargo install --locked lynxpoint
 ```
 
 ### Prebuilt binaries
 
-Download portable `x86_64` / `aarch64` Linux and macOS tarballs from [GitHub Releases](https://github.com/rustgenomics/lynxpoint/releases).
+Download portable `x86_64` / `aarch64` Linux (`glibc >= 2.34`) and macOS tarballs from [GitHub Releases](https://github.com/rustgenomics/lynxpoint/releases).
 
-### From source (Rust ≥ 1.87)
+### From source (Rust ≥ 1.88)
 
 ```bash
 git clone https://github.com/rustgenomics/lynxpoint.git
@@ -74,9 +75,11 @@ lynxpoint refine loops.bedpe contacts.pairs.gz --replace-coords --footprint-half
 | `-t, --threads <N>` | all cores | Rayon worker thread count (output is bit-identical across thread counts) |
 | `-v, --verbose` | `false` | Emit calibration and runtime diagnostics to stderr |
 
-## Appended 27-Column Output Schema
+## Input & Output Conventions
 
-Lynxpoint preserves every input column verbatim and appends 27 columns:
+- **Input BEDPE:** Standard 0-based half-open intervals with at least 6 tab-separated columns and uniform column count across all data rows. Comment lines (`#...`) are dropped except the first `#`-prefixed row with ≥6 columns, which is used as the output header (leading `#` stripped); if no header is present, one is synthesized (`chrom1..end2`, `col7..`).
+- **Input `.pairs`:** Standard 4DN `.pairs` / `.pairs.gz` / BGZF format with 1-based positions and `#columns:` header recommended (chromosome names must match the BEDPE exactly, e.g., `chr1` vs `1`; `+`/`-` strand columns are required for CTCF footprinting and four-strand QC).
+- **Output:** Always begins with an un-prefixed header row preserving all original BEDPE columns verbatim followed by 27 appended columns:
 
 1. `summit1_bp`, `summit2_bp` — refined 0-based base-pair summit coordinates
 2. `footprint_sharp1`, `footprint_sharp2` — local 1D footprint sharpness
@@ -98,4 +101,4 @@ Lynxpoint preserves every input column verbatim and appends 27 columns:
 
 ## License
 
-MIT License. See [LICENSE](LICENSE).
+MIT License. See [LICENSE](https://github.com/rustgenomics/lynxpoint/blob/main/LICENSE).

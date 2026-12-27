@@ -79,7 +79,7 @@ struct RefineArgs {
     #[arg(short = 'o', long = "output", default_value = "-")]
     output: PathBuf,
 
-    /// Protocol regime for CTCF footprinting and dipole summit centering (`auto`, `intact`, `microc`)
+    /// Protocol regime for CTCF footprinting and dipole summit centering (`auto`, `intact`, `microc`; overridden by `--restriction`, while `dual` and `non_mnase` are auto-resolved only)
     #[arg(long = "protocol", value_enum, default_value_t = CliRefineProtocol::Auto)]
     protocol: CliRefineProtocol,
 
@@ -96,11 +96,11 @@ struct RefineArgs {
     #[arg(long = "ctcf-threshold", default_value_t = DEFAULT_CTCF_SCORE_THRESHOLD)]
     ctcf_threshold: f64,
 
-    /// Minimum `|dist_dir_z|` threshold for assigning `+`/`-` inferred CTCF strand (`.` below)
+    /// Minimum `|dist_dir_z|` (> 0) threshold for assigning `+`/`-` inferred CTCF strand (`.` below)
     #[arg(long = "dir-z-threshold", default_value_t = DEFAULT_DIR_Z_THRESHOLD)]
     dir_z_threshold: f64,
 
-    /// Minimum distal reads in `±250 bp` around refined center below which `loop_class=LOW_COV`
+    /// Minimum distal reads in `±250 bp` around the footprint center (gates both `LOW_COV` and calibration/auto-protocol anchor selection)
     #[arg(long = "min-r250", default_value_t = DEFAULT_MIN_R250_READS)]
     min_r250: f64,
 
@@ -109,14 +109,18 @@ struct RefineArgs {
     replace_coords: bool,
 
     /// Half-width (bp) used when `--replace-coords` is enabled (default: 100 -> 200 bp anchors)
-    #[arg(long = "footprint-half-width", default_value_t = 100)]
+    #[arg(
+        long = "footprint-half-width",
+        default_value_t = 100,
+        requires = "replace_coords"
+    )]
     footprint_half_width: u64,
 
-    /// Minimum cis separation (bp) for reads included in the 1D distal anchor track (default: 10000)
+    /// Minimum cis separation (bp) for 1D distal tracks, extrusion polarity, and short- vs. long-range summit estimation (default: 10000)
     #[arg(long = "min-dist-1d", default_value_t = 10_000)]
     min_dist_1d: u64,
 
-    /// Explicit padding (bp) around each anchor for per-loop 2D pair collection (default: 0 for >=4 kb, 1000 for <4 kb)
+    /// Explicit padding (bp, <= 20000) around each anchor for per-loop 2D pair collection (default: 0 for >=4 kb, 1000 for <4 kb)
     #[arg(long = "loop-pad")]
     loop_pad: Option<u64>,
 
@@ -185,7 +189,9 @@ fn run_refine(args: &RefineArgs) -> Result<()> {
     let level = if args.verbose { "info" } else { "warn" };
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(level)))
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(level)),
+        )
         .with_target(true)
         .init();
 
@@ -213,9 +219,9 @@ fn run_refine(args: &RefineArgs) -> Result<()> {
             args.ctcf_threshold
         );
     }
-    if !args.dir_z_threshold.is_finite() || args.dir_z_threshold < 0.0 {
+    if !args.dir_z_threshold.is_finite() || args.dir_z_threshold <= 0.0 {
         bail!(
-            "--dir-z-threshold must be finite and >= 0, got {}",
+            "--dir-z-threshold must be finite and > 0, got {}",
             args.dir_z_threshold
         );
     }

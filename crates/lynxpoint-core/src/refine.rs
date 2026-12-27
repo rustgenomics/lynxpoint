@@ -16,7 +16,7 @@
 //!    anti-linker matched filter (`0.5 * z_10lobe + 0.5 * min(z_sub, z_n1)`) combining the
 //!    central `80 bp` sub-nucleosomal CTCF particle (`z_sub`) with phased `±1` and `±2`
 //!    nucleosomes, emitting `STRUCTURAL`, `HYBRID`, `NON_STRUCTURAL`, `LOW_COV` (`r250 < 30`),
-//!    or `RESTRICTION_NA`.
+//!    `RESTRICTION_NA`, `NON_MNASE_NA`, or `TRANS_SKIPPED`.
 //! 3. **Measure super-resolved functional extrusion polarity** (`dist_dir_frac`, `dist_dir_z`,
 //!    and `|dist_dir_z| >= 2.0`-gated `inferred_strand`) from distal (`>= min_dist_1d_bp`)
 //!    right- vs. left-partner contact asymmetry within `±150 bp` of each refined summit.
@@ -47,8 +47,8 @@ const MAX_SPLIT_LINE_BYTES: usize = 16 * 1024 * 1024;
 
 /// Resolution of internal 1D & per-loop histograms in base pairs (`10 bp`).
 const HIST_STEP_BP: u64 = 10;
-/// Flanking padding added around each anchor for `±[600..1500 bp]` background calibration,
-/// `σ = 600 bp` concentration, and `±400 bp` 10-lobe nucleosome-array kernels.
+/// Flanking padding added around each anchor for `±[600..1500 bp]` background calibration
+/// and `±400 bp` 10-lobe nucleosome-array kernels.
 const REGION_PAD_BP: u64 = 1_600;
 /// Coarse lookup table stride (`1024 bp`, bit-shift `10`).
 const COARSE_SHIFT: u32 = 10;
@@ -358,6 +358,7 @@ pub fn read_loops_bedpe(path: &Path) -> Result<(Vec<String>, Vec<InputLoop>), Re
     let f = File::open(path)?;
     let reader = BufReader::with_capacity(256 * 1024, f);
     let mut header_cols: Vec<String> = Vec::new();
+    let mut expected_cols: Option<usize> = None;
     let mut loops = Vec::new();
 
     for (line_no, line_res) in reader.lines().enumerate() {
@@ -429,7 +430,29 @@ pub fn read_loops_bedpe(path: &Path) -> Result<(Vec<String>, Vec<InputLoop>), Re
             )));
         }
 
-        let extra_cols = if parts.len() > 6 {
+        let n_cols = parts.len();
+        if let Some(exp) = expected_cols {
+            if n_cols != exp {
+                return Err(RefineError::InvalidBedpe(format!(
+                    "line {} has {} columns, expected {} to match previous rows",
+                    line_no + 1,
+                    n_cols,
+                    exp
+                )));
+            }
+        } else {
+            if !header_cols.is_empty() && header_cols.len() != n_cols {
+                return Err(RefineError::InvalidBedpe(format!(
+                    "line {} has {} columns, but BEDPE header has {} columns",
+                    line_no + 1,
+                    n_cols,
+                    header_cols.len()
+                )));
+            }
+            expected_cols = Some(n_cols);
+        }
+
+        let extra_cols = if n_cols > 6 {
             Some(parts[6..].join("\t"))
         } else {
             None
@@ -864,7 +887,7 @@ fn parse_data_line_to_hits(
         return;
     };
 
-    // 4DN `.pairs` coordinates are 1-based -> align to 0-based BEDPE coordinates (matching io.rs).
+    // 4DN `.pairs` coordinates are 1-based -> align to 0-based BEDPE coordinates.
     let Some(mut p1) = parse_u64_ascii(p1_b).map(|v| v.saturating_sub(1)) else {
         return;
     };
@@ -1336,16 +1359,29 @@ fn sorted_percentile(sorted: &[f64], pct: f64) -> f64 {
     sorted[lo] + (pos - lo as f64) * (sorted[hi] - sorted[lo])
 }
 
-/// Inner divergent cut-wall z-score (`[-70..-15 bp]` `-`, `[+15..+70 bp]` `+`) scaled by `strand_sign`.
+/// Inner divergent cut-wall z-score (`[c-75, c-15)` `-`, `[c+15, c+75)` `+` around bin center)
+/// scaled by `strand_sign`.
 #[inline]
 fn z_in_at(reg: &AnchorRegion, c: usize, strand_sign: f64) -> f64 {
     if c < 7 || c + 8 > reg.n_bins() {
         return 0.0;
     }
-    let lm: f64 = reg.cov_minus_dist[c - 7..c - 1].iter().map(|&v| v as f64).sum();
-    let lp: f64 = reg.cov_plus_dist[c - 7..c - 1].iter().map(|&v| v as f64).sum();
-    let rp: f64 = reg.cov_plus_dist[c + 2..c + 8].iter().map(|&v| v as f64).sum();
-    let rm: f64 = reg.cov_minus_dist[c + 2..c + 8].iter().map(|&v| v as f64).sum();
+    let lm: f64 = reg.cov_minus_dist[c - 7..c - 1]
+        .iter()
+        .map(|&v| v as f64)
+        .sum();
+    let lp: f64 = reg.cov_plus_dist[c - 7..c - 1]
+        .iter()
+        .map(|&v| v as f64)
+        .sum();
+    let rp: f64 = reg.cov_plus_dist[c + 2..c + 8]
+        .iter()
+        .map(|&v| v as f64)
+        .sum();
+    let rm: f64 = reg.cov_minus_dist[c + 2..c + 8]
+        .iter()
+        .map(|&v| v as f64)
+        .sum();
     let stranded = lm + lp + rp + rm;
     if stranded <= 0.0 {
         return 0.0;
@@ -1418,7 +1454,10 @@ fn scan_microc_10lobe(
 
     #[inline]
     fn sum_pm(pref_p: &[u64], pref_m: &[u64], a: usize, b: usize) -> (f64, f64) {
-        ((pref_p[b] - pref_p[a]) as f64, (pref_m[b] - pref_m[a]) as f64)
+        (
+            (pref_p[b] - pref_p[a]) as f64,
+            (pref_m[b] - pref_m[a]) as f64,
+        )
     }
 
     let mut c_z10 = fallback_c;
@@ -1611,7 +1650,10 @@ fn probe_anchor_for_calibration(
     let d10: Vec<f64> = (rb0..rb1).map(|i| reg.total_dist(i)).collect();
     let tr_150 = gaussian_smooth_1d(&d10, cfg.smooth_sigma_bp / (HIST_STEP_BP as f64));
     let ab0 = (anc_start.saturating_sub(actual_win_start) / HIST_STEP_BP) as usize;
-    let ab1 = ((anc_end.saturating_sub(actual_win_start).div_ceil(HIST_STEP_BP)) as usize).min(wlen);
+    let ab1 = ((anc_end
+        .saturating_sub(actual_win_start)
+        .div_ceil(HIST_STEP_BP)) as usize)
+        .min(wlen);
     if ab0 >= ab1 {
         return AnchorCalibSample {
             r250: 0.0,
@@ -1737,7 +1779,10 @@ fn refine_single_anchor(
 
     // Restrict summit search strictly to bins overlapping the original anchor interval [anc_start, anc_end).
     let ab0 = (anc_start.saturating_sub(actual_win_start) / HIST_STEP_BP) as usize;
-    let ab1 = ((anc_end.saturating_sub(actual_win_start).div_ceil(HIST_STEP_BP)) as usize).min(wlen);
+    let ab1 = ((anc_end
+        .saturating_sub(actual_win_start)
+        .div_ceil(HIST_STEP_BP)) as usize)
+        .min(wlen);
     if ab0 >= ab1 {
         return AnchorFootprint::fallback(anc_start, anc_end);
     }
@@ -1893,9 +1938,8 @@ fn refine_single_anchor(
         let gate_arg =
             (-(z_norm - CTCF_DIPOLE_GATE_CENTER) / CTCF_DIPOLE_GATE_SCALE).clamp(-40.0, 40.0);
         let dipole_gate = 1.0 / (1.0 + gate_arg.exp());
-        let fwhm_arg =
-            ((fwhm_bp as f64 - CTCF_FWHM_GATE_CENTER_BP) / CTCF_FWHM_GATE_SCALE_BP)
-                .clamp(-40.0, 40.0);
+        let fwhm_arg = ((fwhm_bp as f64 - CTCF_FWHM_GATE_CENTER_BP) / CTCF_FWHM_GATE_SCALE_BP)
+            .clamp(-40.0, 40.0);
         let fwhm_gate = 0.40 + 0.60 / (1.0 + fwhm_arg.exp());
         0.70 * z_norm.asinh() + 0.75 * sh_core.clamp(0.0, 1.6) * dipole_gate * fwhm_gate
     };
@@ -2111,8 +2155,10 @@ pub fn refine_loops_from_pairs(
         });
     }
 
-    // Early return if there are zero cis loops (empty or trans-only BEDPE): skip streaming `.pairs`!
+    // Early return if there are zero cis loops (empty or trans-only BEDPE): verify pairs_path is
+    // readable so typos / missing files still fail fast, then skip streaming `.pairs`.
     if cis_meta.is_empty() {
+        let _ = File::open(pairs_path)?;
         let resolved_protocol = match cfg.protocol {
             RefineProtocol::Intact => ResolvedProtocol::Intact,
             RefineProtocol::MicroC => ResolvedProtocol::MicroC,
@@ -2203,8 +2249,12 @@ pub fn refine_loops_from_pairs(
 
     for m in cis_meta {
         let ci = &chrom_indices[m.chrom_id];
-        let reg1 = ci.find_region(m.s1).expect("anchor1 must fall inside region");
-        let reg2 = ci.find_region(m.s2).expect("anchor2 must fall inside region");
+        let reg1 = ci
+            .find_region(m.s1)
+            .expect("anchor1 must fall inside region");
+        let reg2 = ci
+            .find_region(m.s2)
+            .expect("anchor2 must fall inside region");
         let lidx = cis_loops.len() as u32;
         let h1_len = ((m.q1_e - m.q1_s).div_ceil(HIST_STEP_BP)) as usize;
         let h2_len = ((m.q2_e - m.q2_s).div_ceil(HIST_STEP_BP)) as usize;
@@ -2287,11 +2337,18 @@ pub fn refine_loops_from_pairs(
     let mut tmp_hits_1d: Vec<Hit1D> = Vec::with_capacity(64);
     let mut tmp_hits_2d: Vec<Hit2D> = Vec::with_capacity(16);
 
+    let first_bedpe_chrom = input_loops
+        .iter()
+        .find(|lp| lp.chrom1 == lp.chrom2)
+        .map(|lp| lp.chrom1.as_str())
+        .unwrap_or("");
     let is_bgzf_parallel = matches!(pairs_input, PairsInput::Bgzf(_));
     match pairs_input {
         PairsInput::Bgzf(mut br) => {
             let mut carry: Vec<u8> = Vec::with_capacity(512);
             let mut batch: Vec<Vec<u8>> = Vec::with_capacity(BGZF_BATCH_BLOCKS);
+            let mut saw_any_bgzf_block = false;
+            let mut last_bgzf_block_empty = false;
 
             let fold_parsed_blocks = |parsed: Vec<Option<BlockParseResult>>,
                                       col_spec: PairsColumns,
@@ -2370,6 +2427,7 @@ pub fn refine_loops_from_pairs(
                 if batch.is_empty() {
                     break;
                 }
+                saw_any_bgzf_block = true;
 
                 if let Some(col_spec) = cols {
                     let parsed: Vec<Option<BlockParseResult>> = batch
@@ -2388,6 +2446,7 @@ pub fn refine_loops_from_pairs(
                             )))
                         })
                         .collect::<Result<Vec<_>, _>>()?;
+                    last_bgzf_block_empty = parsed.last().is_some_and(Option::is_none);
 
                     fold_parsed_blocks(
                         parsed,
@@ -2456,6 +2515,9 @@ pub fn refine_loops_from_pairs(
                         }
                     }
 
+                    if let Some(last_buf) = inflated_batch.last() {
+                        last_bgzf_block_empty = last_buf.is_empty();
+                    }
                     if let Some(col_spec) = cols
                         && idx < inflated_batch.len()
                     {
@@ -2511,14 +2573,27 @@ pub fn refine_loops_from_pairs(
                     &mut tmp_hits_2d,
                 )?;
             }
+            if saw_any_bgzf_block && !last_bgzf_block_empty {
+                warn!(
+                    "BGZF pairs stream ended without the standard 28-byte EOF block; input file may be truncated"
+                );
+            }
         }
         PairsInput::Stream(mut reader) => {
             let mut line_buf: Vec<u8> = Vec::with_capacity(512);
             loop {
                 line_buf.clear();
-                let n_read = reader.read_until(b'\n', &mut line_buf)?;
+                let n_read = reader
+                    .by_ref()
+                    .take((MAX_SPLIT_LINE_BYTES + 1) as u64)
+                    .read_until(b'\n', &mut line_buf)?;
                 if n_read == 0 {
                     break;
+                }
+                if line_buf.len() > MAX_SPLIT_LINE_BYTES {
+                    return Err(RefineError::InvalidPairs(
+                        "line in pairs stream exceeds 16 MiB safety cap".into(),
+                    ));
                 }
                 while line_buf.last().is_some_and(|&b| b == b'\n' || b == b'\r') {
                     line_buf.pop();
@@ -2550,6 +2625,30 @@ pub fn refine_loops_from_pairs(
         bgzf_parallel = is_bgzf_parallel,
         "Completed single-pass pairs streaming for loop refinement"
     );
+
+    if total_pairs_read == 0 {
+        warn!(
+            "Pairs file contained 0 data records; all cis loops will be marked LOW_READS / LOW_COV"
+        );
+    } else if cis_endpoints_matched_1d == 0 && cis_pairs_matched_2d == 0 {
+        warn!(
+            total_pairs_read,
+            bedpe_chrom = first_bedpe_chrom,
+            "Read pairs but matched 0 cis endpoints or 2D loop boxes; check chromosome naming (e.g. 'chr1' vs '1'), coordinate ranges, or 4DN .pairs column layout"
+        );
+    } else {
+        let any_stranded_dist = chrom_indices.iter().flat_map(|ci| &ci.regions).any(|r| {
+            r.cov_plus_dist
+                .iter()
+                .chain(&r.cov_minus_dist)
+                .any(|&v| v > 0)
+        });
+        if !any_stranded_dist {
+            warn!(
+                "Matched distal pairs have no +/- strand annotations; nuclease cleavage-wall footprinting is disabled (ctcf_score=0, NON_MNASE_NA)"
+            );
+        }
+    }
 
     // 5a-0. Compute per-loop 4-strand / spatial-dispersion QC before library calibration
     //       so repeat/centromere artifact spikes on unblacklisted BEDPEs cannot distort
@@ -2683,7 +2782,7 @@ pub fn refine_loops_from_pairs(
                             z_in_norm = format_args!("{z_in_norm:.3}"),
                             z10_norm = format_args!("{z10_norm:.3}"),
                             min_intact_znorm = AUTO_PROTOCOL_INTACT_MIN_ZNORM,
-                            "Low nuclease cleavage-wall dipole signal indicates non-MNase (DNase I or restriction-enzyme) chemistry or acute genome-wide CTCF depletion; setting ctcf_score=0 and loop_class=NON_MNASE_NA while keeping hybrid 1D×2D summit_bp, Axis 2 inferred_strand extrusion polarity, and Axis 3 four-strand QC active. Pass --protocol intact or --protocol microc explicitly for depleted paired comparisons, or --restriction for 4-cutter Hi-C."
+                            "Low nuclease cleavage-wall dipole signal indicates non-MNase (DNase I or restriction-enzyme) chemistry, missing +/- strand annotations, wrong --pair-pos, or acute genome-wide CTCF depletion; setting ctcf_score=0 and loop_class=NON_MNASE_NA while keeping hybrid 1D×2D summit_bp, inferred_strand extrusion polarity, and four-strand QC active. Pass --protocol intact or --protocol microc explicitly for depleted paired comparisons, or --restriction for 4-cutter Hi-C."
                         );
                         ResolvedProtocol::NonMnase
                     } else {
@@ -3050,7 +3149,9 @@ mod tests {
 
         // Pairs using 4DN `.` unknown strands, separation ~5 kb (< min_dist_1d_bp = 10_000)
         // concentrated around 51_400 <-> 56_600 so 2D loop KDE must localize without left-edge pinning!
-        let mut ptxt = String::from("## pairs format v1.0\n#columns: readID chr1 pos1 chr2 pos2 strand1 strand2\n");
+        let mut ptxt = String::from(
+            "## pairs format v1.0\n#columns: readID chr1 pos1 chr2 pos2 strand1 strand2\n",
+        );
         for k in 0..30u64 {
             let d1 = ((k * 29) % 500) as i64 - 250;
             let d2 = ((k * 41) % 500) as i64 - 250;
@@ -3181,7 +3282,10 @@ mod tests {
         let out = refine_loops_from_pairs(&bedpe, &pairs, &cfg).unwrap();
 
         let r0 = &out.loops[0].1;
-        assert_eq!(r0.n_pairs, 20, "mononucleosome reads leaked into close cis loop");
+        assert_eq!(
+            r0.n_pairs, 20,
+            "mononucleosome reads leaked into close cis loop"
+        );
         assert!((r0.same_strand_frac - 0.5).abs() < 1e-9);
         assert_eq!(r0.qc_flag, "PASS");
 
@@ -3211,10 +3315,16 @@ mod tests {
 
         // 1. Unbounded coordinate rejection (prevents OOM in ChromIndex).
         let huge_bedpe = dir.path().join("huge.bedpe");
-        std::fs::write(&huge_bedpe, "chr1\t999999999900\t999999999999\tchr1\t1000000000100\t1000000000200\n").unwrap();
+        std::fs::write(
+            &huge_bedpe,
+            "chr1\t999999999900\t999999999999\tchr1\t1000000000100\t1000000000200\n",
+        )
+        .unwrap();
         let dummy_pairs = dir.path().join("dummy.pairs");
         std::fs::write(&dummy_pairs, "").unwrap();
-        assert!(refine_loops_from_pairs(&huge_bedpe, &dummy_pairs, &RefineConfig::default()).is_err());
+        assert!(
+            refine_loops_from_pairs(&huge_bedpe, &dummy_pairs, &RefineConfig::default()).is_err()
+        );
 
         // 2. Headerless 4-column unstranded `.pairs`: sharp distal peak at 52_500 must NOT
         //    shift left by -60 bp during doublet fine-centering (peak_ratio stays well above 1.0).
@@ -3317,15 +3427,26 @@ mod tests {
         let mut txt_4 = Vec::new();
         write_refined_bedpe(&mut txt_1, &out_1, &cfg_rc).unwrap();
         write_refined_bedpe(&mut txt_4, &out_4, &cfg_rc).unwrap();
-        assert_eq!(txt_1, txt_4, "1-thread and 4-thread outputs must be bit-identical");
+        assert_eq!(
+            txt_1, txt_4,
+            "1-thread and 4-thread outputs must be bit-identical"
+        );
 
         // Row 0 had reversed BEDPE anchors (200k..205k, 100k..105k), so anchor1 must be ~203_600
         // and anchor2 must be ~101_400; both must have strong positive div_z after (p1,p2)/(s1,s2) swap!
         let sw0 = &out_a.loops[0].1;
         assert!(sw0.anchor1.summit_bp.abs_diff(203_600) <= 30);
         assert!(sw0.anchor2.summit_bp.abs_diff(101_400) <= 30);
-        assert!(sw0.anchor1.div_z > 4.0, "div_z1={} after pos1>pos2 swap", sw0.anchor1.div_z);
-        assert!(sw0.anchor2.div_z > 4.0, "div_z2={} after pos1>pos2 swap", sw0.anchor2.div_z);
+        assert!(
+            sw0.anchor1.div_z > 4.0,
+            "div_z1={} after pos1>pos2 swap",
+            sw0.anchor1.div_z
+        );
+        assert!(
+            sw0.anchor2.div_z > 4.0,
+            "div_z2={} after pos1>pos2 swap",
+            sw0.anchor2.div_z
+        );
         // Written as pos1>pos2 `-+`, which swaps to `+-` (index 1)!
         assert_eq!(sw0.strand_counts, [0, 20, 0, 0]);
         assert_eq!(sw0.qc_flag, "STRAND_SKEW");
@@ -3337,7 +3458,10 @@ mod tests {
         assert_eq!(near0_cols[1], "0");
         assert!(near0_cols[2].parse::<u64>().unwrap() > 0);
         let trans_cols: Vec<&str> = lines[3].split('\t').collect();
-        assert_eq!(&trans_cols[0..6], &["1", "10000", "15000", "2", "20000", "25000"]);
+        assert_eq!(
+            &trans_cols[0..6],
+            &["1", "10000", "15000", "2", "20000", "25000"]
+        );
         assert_eq!(*trans_cols.last().unwrap(), "TRANS_SKIPPED");
     }
 
@@ -3367,9 +3491,9 @@ mod tests {
         );
         let mut pj = p5.clone();
 
-        // Plant textbook mononucleosome Micro-C ±1 nucleosome 4-lobe strand dipole around true CTCF
+        // Plant textbook mononucleosome Micro-C 10-lobe phase-locked strand dipole around true CTCF
         // centers (`base + 2500` and `base + 82500`), PLUS make the -1 nucleosome slightly taller
-        // so the 150 bp smooth peak is pulled ~170 bp off-center while the z_n1 dipole sits at 0 bp!
+        // so the 150 bp smooth peak is pulled ~170 bp off-center while the 10-lobe dipole sits at 0 bp!
         let mut rid = 0u64;
         for i in 0..12u64 {
             let base = 100_000 + i * 200_000;
@@ -3379,8 +3503,16 @@ mod tests {
             for off in (-1800i64..=1800).step_by(40) {
                 for &ctr in &[c1, c2] {
                     let pos = (ctr as i64 + off) as u64;
-                    let partner = if ctr == c1 { pos + 50_000 } else { pos - 50_000 };
-                    let (a, b) = if pos < partner { (pos, partner) } else { (partner, pos) };
+                    let partner = if ctr == c1 {
+                        pos + 50_000
+                    } else {
+                        pos - 50_000
+                    };
+                    let (a, b) = if pos < partner {
+                        (pos, partner)
+                    } else {
+                        (partner, pos)
+                    };
                     rid += 1;
                     p5.push_str(&format!("bg{rid}\tchr1\t{a}\tchr1\t{b}\t+\t-\n"));
                     pj.push_str(&format!("bg{rid}\tchr1\t{a}\tchr1\t{b}\t-\t+\n"));
@@ -3411,15 +3543,23 @@ mod tests {
                     let pos1 = (c1 as i64 + off + jitter) as u64;
                     let partner1 = c1 + 40_000 + r * 10;
                     rid += 1;
-                    p5.push_str(&format!("m{rid}\tchr1\t{pos1}\tchr1\t{partner1}\t{st5}\t-\n"));
-                    pj.push_str(&format!("m{rid}\tchr1\t{pos1}\tchr1\t{partner1}\t{stj}\t+\n"));
+                    p5.push_str(&format!(
+                        "m{rid}\tchr1\t{pos1}\tchr1\t{partner1}\t{st5}\t-\n"
+                    ));
+                    pj.push_str(&format!(
+                        "m{rid}\tchr1\t{pos1}\tchr1\t{partner1}\t{stj}\t+\n"
+                    ));
 
                     // Anchor 2: partners strictly to the LEFT (-40 kb) -> inferred_strand2 == "-"
                     let pos2 = (c2 as i64 + off + jitter) as u64;
                     let partner2 = c2 - 40_000 - r * 10;
                     rid += 1;
-                    p5.push_str(&format!("m{rid}\tchr1\t{partner2}\tchr1\t{pos2}\t+\t{st5}\n"));
-                    pj.push_str(&format!("m{rid}\tchr1\t{partner2}\tchr1\t{pos2}\t-\t{stj}\n"));
+                    p5.push_str(&format!(
+                        "m{rid}\tchr1\t{partner2}\tchr1\t{pos2}\t+\t{st5}\n"
+                    ));
+                    pj.push_str(&format!(
+                        "m{rid}\tchr1\t{partner2}\tchr1\t{pos2}\t-\t{stj}\n"
+                    ));
                 }
             }
         }
@@ -3434,12 +3574,12 @@ mod tests {
         let r0 = &out_5p.loops[0].1;
         assert!(
             r0.anchor1.summit_bp.abs_diff(102_500) <= 25,
-            "Micro-C z_n1 summit {} did not snap to 102_500",
+            "Micro-C 10-lobe summit {} did not snap to 102_500",
             r0.anchor1.summit_bp
         );
         assert!(
             r0.anchor2.summit_bp.abs_diff(182_500) <= 25,
-            "Micro-C z_n1 summit {} did not snap to 182_500",
+            "Micro-C 10-lobe summit {} did not snap to 182_500",
             r0.anchor2.summit_bp
         );
         assert!(r0.anchor1.nuc_dipole_z > 5.0);
@@ -3518,8 +3658,16 @@ mod tests {
             // Light background over ±1800 bp
             for off in (-1800i64..=1800).step_by(120) {
                 let pos = (ctr as i64 + off) as u64;
-                let other = if partner_right { pos + 50_000 } else { pos - 50_000 };
-                let (a, b) = if pos < other { (pos, other) } else { (other, pos) };
+                let other = if partner_right {
+                    pos + 50_000
+                } else {
+                    pos - 50_000
+                };
+                let (a, b) = if pos < other {
+                    (pos, other)
+                } else {
+                    (other, pos)
+                };
                 *rid += 1;
                 ptxt.push_str(&format!("b{rid}\tchr1\t{a}\tchr1\t{b}\t+\t-\n"));
             }
@@ -3528,8 +3676,16 @@ mod tests {
                 let jitter = (k % 5) as i64 * 5;
                 let pl = (ctr as i64 - 45 + jitter) as u64;
                 let pr = (ctr as i64 + 25 + jitter) as u64;
-                let ol = if partner_right { pl + 60_000 + k * 10 } else { pl - 60_000 - k * 10 };
-                let or = if partner_right { pr + 62_000 + k * 10 } else { pr - 62_000 - k * 10 };
+                let ol = if partner_right {
+                    pl + 60_000 + k * 10
+                } else {
+                    pl - 60_000 - k * 10
+                };
+                let or = if partner_right {
+                    pr + 62_000 + k * 10
+                } else {
+                    pr - 62_000 - k * 10
+                };
                 *rid += 1;
                 if partner_right {
                     ptxt.push_str(&format!("c{rid}\tchr1\t{pl}\tchr1\t{ol}\t-\t+\n"));
@@ -3612,7 +3768,10 @@ mod tests {
         let mut b4 = Vec::new();
         write_refined_bedpe(&mut b1, &out_1, &cfg).unwrap();
         write_refined_bedpe(&mut b4, &out_4, &cfg).unwrap();
-        assert_eq!(b1, b4, "upgraded refine output must be bit-identical across -t 1 and -t 4");
+        assert_eq!(
+            b1, b4,
+            "refine output must be bit-identical across -t 1 and -t 4"
+        );
 
         assert_eq!(out_1.resolved_protocol, ResolvedProtocol::Intact);
         assert_eq!(out_1.loops[0].1.loop_class, "STRUCTURAL");
@@ -3652,7 +3811,7 @@ mod tests {
         let pairs_clean = dir.path().join("clean.pairs");
         let pairs_contam = dir.path().join("contam.pairs");
 
-        // 10 genuine `PASS` euchromatin loops (20 unique covered `PASS` anchors -> `use_pass_only = true`)
+        // 10 genuine `PASS` euchromatin loops (20 unique covered `PASS` anchors -> `min_calib_tier = 2`)
         let mut b_clean = String::from("chrom1\tstart1\tend1\tchrom2\tstart2\tend2\tlabel\n");
         for i in 0..10u64 {
             let base = 100_000 + i * 300_000;
@@ -3694,16 +3853,25 @@ mod tests {
                 for off in (-1800i64..=1800).step_by(90) {
                     let pos = (ctr as i64 + off) as u64;
                     rid += 1;
-                    p_clean.push_str(&format!("bg{rid}\tchr1\t{pos}\tchr1\t{}\t+\t-\n", pos + 45_000));
+                    p_clean.push_str(&format!(
+                        "bg{rid}\tchr1\t{pos}\tchr1\t{}\t+\t-\n",
+                        pos + 45_000
+                    ));
                 }
                 for k in 0..35u64 {
                     let j = (k % 5) as i64 * 4;
                     let pl = (ctr as i64 - 45 + j) as u64;
                     let pr = (ctr as i64 + 25 + j) as u64;
                     rid += 1;
-                    p_clean.push_str(&format!("w{rid}\tchr1\t{pl}\tchr1\t{}\t-\t+\n", pl + 55_000));
+                    p_clean.push_str(&format!(
+                        "w{rid}\tchr1\t{pl}\tchr1\t{}\t-\t+\n",
+                        pl + 55_000
+                    ));
                     rid += 1;
-                    p_clean.push_str(&format!("w{rid}\tchr1\t{pr}\tchr1\t{}\t+\t-\n", pr + 57_000));
+                    p_clean.push_str(&format!(
+                        "w{rid}\tchr1\t{pr}\tchr1\t{}\t+\t-\n",
+                        pr + 57_000
+                    ));
                 }
             }
             // 20 well-dispersed, 4-strand-balanced 2D loop pairs so qc_flag == "PASS"
@@ -3730,7 +3898,10 @@ mod tests {
                 for off in (-1800i64..=1800).step_by(3) {
                     let pos = (ctr as i64 + off) as u64;
                     rid += 1;
-                    p_contam.push_str(&format!("rep{rid}\tchr1\t{pos}\tchr1\t{}\t+\t+\n", pos + 45_000));
+                    p_contam.push_str(&format!(
+                        "rep{rid}\tchr1\t{pos}\tchr1\t{}\t+\t+\n",
+                        pos + 45_000
+                    ));
                 }
             }
             for k in 0..60u64 {
@@ -3759,11 +3930,15 @@ mod tests {
         for i in 0..10 {
             assert_eq!(out_contam.loops[i].1.qc_flag, "PASS");
             assert!(
-                (out_clean.loops[i].1.anchor1.ctcf_score - out_contam.loops[i].1.anchor1.ctcf_score)
+                (out_clean.loops[i].1.anchor1.ctcf_score
+                    - out_contam.loops[i].1.anchor1.ctcf_score)
                     .abs()
                     < 1e-12
             );
-            assert_eq!(out_clean.loops[i].1.loop_class, out_contam.loops[i].1.loop_class);
+            assert_eq!(
+                out_clean.loops[i].1.loop_class,
+                out_contam.loops[i].1.loop_class
+            );
         }
         for (_, r) in &out_contam.loops[10..25] {
             assert_ne!(r.qc_flag, "PASS");
@@ -3941,8 +4116,14 @@ mod tests {
             .install(|| refine_loops_from_pairs(&bedpe, &pairs_bgzf, &cfg).unwrap());
 
         assert_eq!(out_plain.total_pairs_read, out_bgzf_4.total_pairs_read);
-        assert_eq!(out_plain.cis_endpoints_matched_1d, out_bgzf_4.cis_endpoints_matched_1d);
-        assert_eq!(out_plain.cis_pairs_matched_2d, out_bgzf_4.cis_pairs_matched_2d);
+        assert_eq!(
+            out_plain.cis_endpoints_matched_1d,
+            out_bgzf_4.cis_endpoints_matched_1d
+        );
+        assert_eq!(
+            out_plain.cis_pairs_matched_2d,
+            out_bgzf_4.cis_pairs_matched_2d
+        );
 
         let mut s_plain = Vec::new();
         let mut s_gz = Vec::new();
@@ -3952,9 +4133,18 @@ mod tests {
         write_refined_bedpe(&mut s_gz, &out_gz, &cfg).unwrap();
         write_refined_bedpe(&mut s_b1, &out_bgzf_1, &cfg).unwrap();
         write_refined_bedpe(&mut s_b4, &out_bgzf_4, &cfg).unwrap();
-        assert_eq!(s_plain, s_gz, "non-BGZF .gz must match uncompressed .pairs byte-for-byte");
-        assert_eq!(s_plain, s_b1, "BGZF -t 1 must match uncompressed .pairs byte-for-byte");
-        assert_eq!(s_b1, s_b4, "BGZF -t 1 and -t 4 must be byte-for-byte identical");
+        assert_eq!(
+            s_plain, s_gz,
+            "non-BGZF .gz must match uncompressed .pairs byte-for-byte"
+        );
+        assert_eq!(
+            s_plain, s_b1,
+            "BGZF -t 1 must match uncompressed .pairs byte-for-byte"
+        );
+        assert_eq!(
+            s_b1, s_b4,
+            "BGZF -t 1 and -t 4 must be byte-for-byte identical"
+        );
 
         // Corrupt CRC32 must fail cleanly.
         assert!(refine_loops_from_pairs(&bedpe, &pairs_bad_crc, &cfg).is_err());
@@ -4006,15 +4196,24 @@ mod tests {
                 for off in (-1800i64..=1800).step_by(90) {
                     let pos = (ctr as i64 + off) as u64;
                     rid += 1;
-                    p_sp.push_str(&format!("b{rid}\tchr1\t{pos}\tchr1\t{}\t+\t-\n", pos + 45_000));
+                    p_sp.push_str(&format!(
+                        "b{rid}\tchr1\t{pos}\tchr1\t{}\t+\t-\n",
+                        pos + 45_000
+                    ));
                 }
                 for k in 0..35u64 {
                     let pl = (ctr as i64 - 45 + (k % 5) as i64 * 4) as u64;
                     let pr = (ctr as i64 + 25 + (k % 5) as i64 * 4) as u64;
                     rid += 1;
-                    p_sp.push_str(&format!("w{rid}\tchr1\t{pl}\tchr1\t{}\t-\t+\n", pl + 55_000));
+                    p_sp.push_str(&format!(
+                        "w{rid}\tchr1\t{pl}\tchr1\t{}\t-\t+\n",
+                        pl + 55_000
+                    ));
                     rid += 1;
-                    p_sp.push_str(&format!("w{rid}\tchr1\t{pr}\tchr1\t{}\t+\t-\n", pr + 57_000));
+                    p_sp.push_str(&format!(
+                        "w{rid}\tchr1\t{pr}\tchr1\t{}\t+\t-\n",
+                        pr + 57_000
+                    ));
                 }
             }
         }
@@ -4029,7 +4228,10 @@ mod tests {
                 for off in (-1800i64..=1800).step_by(3) {
                     let pos = (ctr as i64 + off) as u64;
                     rid += 1;
-                    p_co.push_str(&format!("r{rid}\tchr1\t{pos}\tchr1\t{}\t+\t+\n", pos + 45_000));
+                    p_co.push_str(&format!(
+                        "r{rid}\tchr1\t{pos}\tchr1\t{}\t+\t+\n",
+                        pos + 45_000
+                    ));
                 }
             }
             for k in 0..50u64 {
@@ -4075,28 +4277,48 @@ mod tests {
         // 102_640 has `z_in_at(102_640) > +8.0`. Opposite signs prove `div_z` is evaluated at `summit_bp`!
         for k in 0..45u64 {
             let j = (k % 3) as i64 * 5;
-            for &(off, st) in &[(-210 + j, '+'), (-95 + j, '-'), (80 + j, '+'), (180 + j, '-')] {
+            for &(off, st) in &[
+                (-210 + j, '+'),
+                (-95 + j, '-'),
+                (80 + j, '+'),
+                (180 + j, '-'),
+            ] {
                 let p = (102_500i64 + off) as u64;
                 mid += 1;
-                mp.push_str(&format!("d{mid}\tchr1\t{p}\tchr1\t{}\t{st}\t-\n", p + 60_000));
+                mp.push_str(&format!(
+                    "d{mid}\tchr1\t{p}\tchr1\t{}\t{st}\t-\n",
+                    p + 60_000
+                ));
             }
         }
         for k in 0..25u64 {
             let pl = 102_455 + (k % 3) * 5;
             let pr = 102_535 + (k % 3) * 5;
             mid += 1;
-            mp.push_str(&format!("inv{mid}\tchr1\t{pl}\tchr1\t{}\t+\t-\n", pl + 60_000));
+            mp.push_str(&format!(
+                "inv{mid}\tchr1\t{pl}\tchr1\t{}\t+\t-\n",
+                pl + 60_000
+            ));
             mid += 1;
-            mp.push_str(&format!("inv{mid}\tchr1\t{pr}\tchr1\t{}\t-\t+\n", pr + 62_000));
+            mp.push_str(&format!(
+                "inv{mid}\tchr1\t{pr}\tchr1\t{}\t-\t+\n",
+                pr + 62_000
+            ));
         }
         // Extra positive inner ±40 bp cut-wall cluster at 102_640 (pulls smooth g_pk near 102_640)
         for k in 0..40u64 {
             let pl = 102_600 + (k % 4) * 5;
             let pr = 102_680 + (k % 4) * 5;
             mid += 1;
-            mp.push_str(&format!("i{mid}\tchr1\t{pl}\tchr1\t{}\t-\t+\n", pl + 60_000));
+            mp.push_str(&format!(
+                "i{mid}\tchr1\t{pl}\tchr1\t{}\t-\t+\n",
+                pl + 60_000
+            ));
             mid += 1;
-            mp.push_str(&format!("i{mid}\tchr1\t{pr}\tchr1\t{}\t+\t-\n", pr + 62_000));
+            mp.push_str(&format!(
+                "i{mid}\tchr1\t{pr}\tchr1\t{}\t+\t-\n",
+                pr + 62_000
+            ));
         }
         std::fs::write(&mc_pairs, mp).unwrap();
         let out_mc = refine_loops_from_pairs(
@@ -4132,8 +4354,8 @@ mod tests {
         //   0..10: 10 true CTCF-CTCF intact loops (sets Auto = Intact & realistic lib_fl_med)
         //   10   : sharp strand-balanced NDR mimic (10x peak enrichment over flanking background,
         //          exact 50/50 +/- balance everywhere -> z_in == 0.0, z_n1 == 0.0).
-        //          Without the strand-dipole gate, high sh_wide + pr_wide would exceed 1.55;
-        //          with sig_zn(1.65, 0.40), both anchors stay strictly below 1.55 -> NON_STRUCTURAL!
+        //          Without the strand-dipole gate, high sh_core + pr_wide would exceed 1.55;
+        //          with sig_zn(1.85, 0.30), both anchors stay strictly below 1.55 -> NON_STRUCTURAL!
         let mut btxt = String::from("chrom1\tstart1\tend1\tchrom2\tstart2\tend2\tlabel\n");
         for i in 0..11u64 {
             let base = 100_000 + i * 300_000;
@@ -4157,15 +4379,24 @@ mod tests {
                 for off in (-1800i64..=1800).step_by(90) {
                     let pos = (ctr as i64 + off) as u64;
                     rid += 1;
-                    ptxt.push_str(&format!("b{rid}\tchr1\t{pos}\tchr1\t{}\t+\t-\n", pos + 45_000));
+                    ptxt.push_str(&format!(
+                        "b{rid}\tchr1\t{pos}\tchr1\t{}\t+\t-\n",
+                        pos + 45_000
+                    ));
                 }
                 for k in 0..50u64 {
                     let pl = (ctr as i64 - 45 + (k % 5) as i64 * 4) as u64;
                     let pr = (ctr as i64 + 25 + (k % 5) as i64 * 4) as u64;
                     rid += 1;
-                    ptxt.push_str(&format!("w{rid}\tchr1\t{pl}\tchr1\t{}\t-\t+\n", pl + 55_000));
+                    ptxt.push_str(&format!(
+                        "w{rid}\tchr1\t{pl}\tchr1\t{}\t-\t+\n",
+                        pl + 55_000
+                    ));
                     rid += 1;
-                    ptxt.push_str(&format!("w{rid}\tchr1\t{pr}\tchr1\t{}\t+\t-\n", pr + 57_000));
+                    ptxt.push_str(&format!(
+                        "w{rid}\tchr1\t{pr}\tchr1\t{}\t+\t-\n",
+                        pr + 57_000
+                    ));
                 }
             }
         }
@@ -4175,17 +4406,29 @@ mod tests {
             for off in (-1800i64..=1800).step_by(90) {
                 let pos = (ctr as i64 + off) as u64;
                 rid += 1;
-                ptxt.push_str(&format!("nb{rid}\tchr1\t{pos}\tchr1\t{}\t+\t-\n", pos + 45_000));
+                ptxt.push_str(&format!(
+                    "nb{rid}\tchr1\t{pos}\tchr1\t{}\t+\t-\n",
+                    pos + 45_000
+                ));
                 rid += 1;
-                ptxt.push_str(&format!("nb{rid}\tchr1\t{pos}\tchr1\t{}\t-\t+\n", pos + 46_000));
+                ptxt.push_str(&format!(
+                    "nb{rid}\tchr1\t{pos}\tchr1\t{}\t-\t+\n",
+                    pos + 46_000
+                ));
             }
             for off in (-80i64..=80).step_by(10) {
                 let pos = (ctr as i64 + off) as u64;
                 for rep in 0..8u64 {
                     rid += 1;
-                    ptxt.push_str(&format!("np{rid}\tchr1\t{pos}\tchr1\t{}\t+\t-\n", pos + 50_000 + rep * 20));
+                    ptxt.push_str(&format!(
+                        "np{rid}\tchr1\t{pos}\tchr1\t{}\t+\t-\n",
+                        pos + 50_000 + rep * 20
+                    ));
                     rid += 1;
-                    ptxt.push_str(&format!("nm{rid}\tchr1\t{pos}\tchr1\t{}\t-\t+\n", pos + 50_010 + rep * 20));
+                    ptxt.push_str(&format!(
+                        "nm{rid}\tchr1\t{pos}\tchr1\t{}\t-\t+\n",
+                        pos + 50_010 + rep * 20
+                    ));
                 }
             }
         }
@@ -4196,8 +4439,14 @@ mod tests {
         assert_eq!(out_intact.resolved_protocol, ResolvedProtocol::Intact);
         assert_eq!(out_intact.loops[0].1.loop_class, "STRUCTURAL");
         let ndr_in = &out_intact.loops[10].1;
-        assert!(ndr_in.anchor1.sharp > 1.0, "synthetic NDR should still have sharp peak");
-        assert!(ndr_in.anchor1.div_z.abs() < 1e-9, "balanced NDR must have div_z == 0");
+        assert!(
+            ndr_in.anchor1.sharp > 1.0,
+            "synthetic NDR should still have sharp peak"
+        );
+        assert!(
+            ndr_in.anchor1.div_z.abs() < 1e-9,
+            "balanced NDR must have div_z == 0"
+        );
         assert!(
             ndr_in.anchor1.ctcf_score < cfg.ctcf_score_threshold,
             "strand-balanced sharp NDR leaked past dipole gate under Intact: ctcf_score={}",
@@ -4391,18 +4640,30 @@ mod tests {
                     let pos = (ctr as i64 + off) as u64;
                     for rep in 0..2u64 {
                         rid += 1;
-                        ptxt.push_str(&format!("b{rid}\tchr1\t{pos}\tchr1\t{}\t+\t-\n", pos + 45_000 + rep * 20));
+                        ptxt.push_str(&format!(
+                            "b{rid}\tchr1\t{pos}\tchr1\t{}\t+\t-\n",
+                            pos + 45_000 + rep * 20
+                        ));
                         rid += 1;
-                        ptxt.push_str(&format!("b{rid}\tchr1\t{pos}\tchr1\t{}\t-\t+\n", pos + 45_010 + rep * 20));
+                        ptxt.push_str(&format!(
+                            "b{rid}\tchr1\t{pos}\tchr1\t{}\t-\t+\n",
+                            pos + 45_010 + rep * 20
+                        ));
                     }
                 }
                 for k in 0..60u64 {
                     let pl = (ctr as i64 - 45 + (k % 5) as i64 * 4) as u64;
                     let pr = (ctr as i64 + 25 + (k % 5) as i64 * 4) as u64;
                     rid += 1;
-                    ptxt.push_str(&format!("w{rid}\tchr1\t{pl}\tchr1\t{}\t-\t+\n", pl + 55_000));
+                    ptxt.push_str(&format!(
+                        "w{rid}\tchr1\t{pl}\tchr1\t{}\t-\t+\n",
+                        pl + 55_000
+                    ));
                     rid += 1;
-                    ptxt.push_str(&format!("w{rid}\tchr1\t{pr}\tchr1\t{}\t+\t-\n", pr + 57_000));
+                    ptxt.push_str(&format!(
+                        "w{rid}\tchr1\t{pr}\tchr1\t{}\t+\t-\n",
+                        pr + 57_000
+                    ));
                 }
             }
         }
@@ -4413,9 +4674,15 @@ mod tests {
                 let pos = (ctr as i64 + off) as u64;
                 for rep in 0..2u64 {
                     rid += 1;
-                    ptxt.push_str(&format!("cb{rid}\tchr1\t{pos}\tchr1\t{}\t+\t-\n", pos + 45_000 + rep * 20));
+                    ptxt.push_str(&format!(
+                        "cb{rid}\tchr1\t{pos}\tchr1\t{}\t+\t-\n",
+                        pos + 45_000 + rep * 20
+                    ));
                     rid += 1;
-                    ptxt.push_str(&format!("cb{rid}\tchr1\t{pos}\tchr1\t{}\t-\t+\n", pos + 45_010 + rep * 20));
+                    ptxt.push_str(&format!(
+                        "cb{rid}\tchr1\t{pos}\tchr1\t{}\t-\t+\n",
+                        pos + 45_010 + rep * 20
+                    ));
                 }
             }
             for off in (-220i64..=220).step_by(10) {
@@ -4423,11 +4690,17 @@ mod tests {
                 let (n_p, n_m) = if off < 0 { (5u64, 7u64) } else { (7u64, 5u64) };
                 for rep in 0..n_p {
                     rid += 1;
-                    ptxt.push_str(&format!("cp{rid}\tchr1\t{pos}\tchr1\t{}\t+\t-\n", pos + 50_000 + rep * 20));
+                    ptxt.push_str(&format!(
+                        "cp{rid}\tchr1\t{pos}\tchr1\t{}\t+\t-\n",
+                        pos + 50_000 + rep * 20
+                    ));
                 }
                 for rep in 0..n_m {
                     rid += 1;
-                    ptxt.push_str(&format!("cm{rid}\tchr1\t{pos}\tchr1\t{}\t-\t+\n", pos + 50_010 + rep * 20));
+                    ptxt.push_str(&format!(
+                        "cm{rid}\tchr1\t{pos}\tchr1\t{}\t-\t+\n",
+                        pos + 50_010 + rep * 20
+                    ));
                 }
             }
         }
@@ -4438,8 +4711,16 @@ mod tests {
         assert_eq!(out.resolved_protocol, ResolvedProtocol::Intact);
         let ctcf = &out.loops[0].1;
         let cre = &out.loops[11].1;
-        assert!(ctcf.anchor1.fwhm_bp <= 240, "CTCF fwhm should be narrow, got {}", ctcf.anchor1.fwhm_bp);
-        assert!(cre.anchor1.fwhm_bp >= 320, "broad CRE fwhm should be wide, got {}", cre.anchor1.fwhm_bp);
+        assert!(
+            ctcf.anchor1.fwhm_bp <= 240,
+            "CTCF fwhm should be narrow, got {}",
+            ctcf.anchor1.fwhm_bp
+        );
+        assert!(
+            cre.anchor1.fwhm_bp >= 320,
+            "broad CRE fwhm should be wide, got {}",
+            cre.anchor1.fwhm_bp
+        );
         assert_eq!(ctcf.loop_class, "STRUCTURAL");
         assert!(
             cre.anchor1.ctcf_score < cfg.ctcf_score_threshold,
@@ -4483,18 +4764,30 @@ mod tests {
                         let pos = (ctr as i64 + off) as u64;
                         for rep in 0..mult {
                             rid += 1;
-                            ptxt.push_str(&format!("b{rid}\tchr1\t{pos}\tchr1\t{}\t+\t-\n", pos + 45_000 + rep * 10));
+                            ptxt.push_str(&format!(
+                                "b{rid}\tchr1\t{pos}\tchr1\t{}\t+\t-\n",
+                                pos + 45_000 + rep * 10
+                            ));
                             rid += 1;
-                            ptxt.push_str(&format!("b{rid}\tchr1\t{pos}\tchr1\t{}\t-\t+\n", pos + 45_005 + rep * 10));
+                            ptxt.push_str(&format!(
+                                "b{rid}\tchr1\t{pos}\tchr1\t{}\t-\t+\n",
+                                pos + 45_005 + rep * 10
+                            ));
                         }
                     }
                     for k in 0..(25 * mult) {
                         let pl = (ctr as i64 - 45 + (k % 5) as i64 * 4) as u64;
                         let pr = (ctr as i64 + 25 + (k % 5) as i64 * 4) as u64;
                         rid += 1;
-                        ptxt.push_str(&format!("w{rid}\tchr1\t{pl}\tchr1\t{}\t-\t+\n", pl + 55_000));
+                        ptxt.push_str(&format!(
+                            "w{rid}\tchr1\t{pl}\tchr1\t{}\t-\t+\n",
+                            pl + 55_000
+                        ));
                         rid += 1;
-                        ptxt.push_str(&format!("w{rid}\tchr1\t{pr}\tchr1\t{}\t+\t-\n", pr + 57_000));
+                        ptxt.push_str(&format!(
+                            "w{rid}\tchr1\t{pr}\tchr1\t{}\t+\t-\n",
+                            pr + 57_000
+                        ));
                     }
                 }
             }
@@ -4505,18 +4798,30 @@ mod tests {
                     let pos = (ctr as i64 + off) as u64;
                     for rep in 0..mult {
                         rid += 1;
-                        ptxt.push_str(&format!("nb{rid}\tchr1\t{pos}\tchr1\t{}\t+\t-\n", pos + 45_000 + rep * 10));
+                        ptxt.push_str(&format!(
+                            "nb{rid}\tchr1\t{pos}\tchr1\t{}\t+\t-\n",
+                            pos + 45_000 + rep * 10
+                        ));
                         rid += 1;
-                        ptxt.push_str(&format!("nb{rid}\tchr1\t{pos}\tchr1\t{}\t-\t+\n", pos + 45_005 + rep * 10));
+                        ptxt.push_str(&format!(
+                            "nb{rid}\tchr1\t{pos}\tchr1\t{}\t-\t+\n",
+                            pos + 45_005 + rep * 10
+                        ));
                     }
                 }
                 for off in (-100i64..=100).step_by(10) {
                     let pos = (ctr as i64 + off) as u64;
                     for rep in 0..(4 * mult) {
                         rid += 1;
-                        ptxt.push_str(&format!("np{rid}\tchr1\t{pos}\tchr1\t{}\t+\t-\n", pos + 50_000 + rep * 10));
+                        ptxt.push_str(&format!(
+                            "np{rid}\tchr1\t{pos}\tchr1\t{}\t+\t-\n",
+                            pos + 50_000 + rep * 10
+                        ));
                         rid += 1;
-                        ptxt.push_str(&format!("nm{rid}\tchr1\t{pos}\tchr1\t{}\t-\t+\n", pos + 50_005 + rep * 10));
+                        ptxt.push_str(&format!(
+                            "nm{rid}\tchr1\t{pos}\tchr1\t{}\t-\t+\n",
+                            pos + 50_005 + rep * 10
+                        ));
                     }
                 }
             }
@@ -4534,7 +4839,8 @@ mod tests {
         assert_eq!(o4.loops[0].1.loop_class, "STRUCTURAL");
         assert_eq!(o1.loops[11].1.loop_class, "NON_STRUCTURAL");
         assert_eq!(o4.loops[11].1.loop_class, "NON_STRUCTURAL");
-        let delta_ctcf = (o4.loops[0].1.anchor1.ctcf_score - o1.loops[0].1.anchor1.ctcf_score).abs();
+        let delta_ctcf =
+            (o4.loops[0].1.anchor1.ctcf_score - o1.loops[0].1.anchor1.ctcf_score).abs();
         assert!(
             delta_ctcf < 0.25,
             "4x depth shift caused excessive Intact ctcf_score drift: 1x={} vs 4x={} (delta={})",
@@ -4578,9 +4884,15 @@ mod tests {
                 for off in (-1800i64..=1800).step_by(20) {
                     let pos = (ctr as i64 + off) as u64;
                     rid += 1;
-                    ptxt.push_str(&format!("bg{rid}\tchr1\t{pos}\tchr1\t{}\t+\t-\n", pos + 35_000));
+                    ptxt.push_str(&format!(
+                        "bg{rid}\tchr1\t{pos}\tchr1\t{}\t+\t-\n",
+                        pos + 35_000
+                    ));
                     rid += 1;
-                    ptxt.push_str(&format!("bg{rid}\tchr1\t{}\tchr1\t{pos}\t-\t+\n", pos - 35_010));
+                    ptxt.push_str(&format!(
+                        "bg{rid}\tchr1\t{}\tchr1\t{pos}\t-\t+\n",
+                        pos - 35_010
+                    ));
                 }
             }
             // Convergent strand-balanced DNase I peaks at c1 -> c2 (right-going at c1, left-going at c2)
@@ -4606,7 +4918,7 @@ mod tests {
         assert_eq!(lp0.loop_class, "NON_MNASE_NA");
         assert_eq!(lp0.anchor1.ctcf_score, 0.0);
         assert_eq!(lp0.anchor2.ctcf_score, 0.0);
-        // Hybrid summit_bp, Axis 2 extrusion polarity, and Axis 3 four-strand QC remain active!
+        // Hybrid summit_bp, extrusion polarity, and four-strand QC remain active!
         assert!(lp0.anchor1.summit_bp.abs_diff(102_500) <= 50);
         assert_eq!(lp0.anchor1.inferred_strand, "+");
         assert_eq!(lp0.anchor2.inferred_strand, "-");
@@ -4624,5 +4936,127 @@ mod tests {
         .unwrap();
         assert_eq!(out_intact.resolved_protocol, ResolvedProtocol::Intact);
         assert_eq!(out_intact.loops[0].1.loop_class, "NON_STRUCTURAL");
+    }
+
+    #[test]
+    fn trans_only_bedpe_still_validates_missing_pairs_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let bedpe = dir.path().join("trans.bedpe");
+        std::fs::write(
+            &bedpe,
+            "chrom1\tstart1\tend1\tchrom2\tstart2\tend2\nchr1\t1000\t6000\tchr2\t1000\t6000\n",
+        )
+        .unwrap();
+        let missing = dir.path().join("does_not_exist.pairs");
+        let err = refine_loops_from_pairs(&bedpe, &missing, &RefineConfig::default()).unwrap_err();
+        assert!(matches!(err, RefineError::Io(_)));
+    }
+
+    #[test]
+    fn ragged_bedpe_rows_and_header_mismatch_return_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let ragged = dir.path().join("ragged.bedpe");
+        std::fs::write(
+            &ragged,
+            "chr1\t1000\t6000\tchr1\t50000\t55000\ta\tb\nchr1\t2000\t7000\tchr1\t60000\t65000\n",
+        )
+        .unwrap();
+        assert!(matches!(
+            read_loops_bedpe(&ragged),
+            Err(RefineError::InvalidBedpe(_))
+        ));
+
+        let bad_hdr = dir.path().join("bad_hdr.bedpe");
+        std::fs::write(
+            &bad_hdr,
+            "#chrom1\tstart1\tend1\tchrom2\tstart2\tend2\nchr1\t1000\t6000\tchr1\t50000\t55000\textra\n",
+        )
+        .unwrap();
+        assert!(matches!(
+            read_loops_bedpe(&bad_hdr),
+            Err(RefineError::InvalidBedpe(_))
+        ));
+    }
+
+    #[test]
+    fn auto_dual_regime_handles_both_intact_and_microc_anchors_below_20_anchors() {
+        let dir = tempfile::tempdir().unwrap();
+        let bedpe = dir.path().join("dual.bedpe");
+        let pairs = dir.path().join("dual.pairs");
+        // Only 2 cis loops (4 unique anchors < AUTO_PROTOCOL_MIN_ANCHORS=20) -> ResolvedProtocol::Dual.
+        // Loop 0: intact cleavage walls; Loop 1: 10-lobe Micro-C nucleosome array.
+        std::fs::write(
+            &bedpe,
+            "chrom1\tstart1\tend1\tchrom2\tstart2\tend2\n\
+             chr1\t100000\t105000\tchr1\t200000\t205000\n\
+             chr1\t400000\t405000\tchr1\t500000\t505000\n",
+        )
+        .unwrap();
+
+        let mut ptxt = String::from(
+            "## pairs format v1.0\n#columns: readID chr1 pos1 chr2 pos2 strand1 strand2\n",
+        );
+        let mut rid = 0u64;
+        for &ctr in &[102_500u64, 202_500, 402_500, 502_500] {
+            for off in (-1800i64..=1800).step_by(40) {
+                let pos = (ctr as i64 + off) as u64;
+                rid += 1;
+                ptxt.push_str(&format!(
+                    "bg{rid}\tchr1\t{pos}\tchr1\t{}\t+\t-\n",
+                    pos + 40_000
+                ));
+            }
+        }
+        // Intact cleavage walls on loop 0 (102_500 & 202_500)
+        for &ctr in &[102_500u64, 202_500] {
+            for k in 0..55u64 {
+                let j = (k % 5) as i64 * 4;
+                let pl = (ctr as i64 - 45 + j) as u64;
+                let pr = (ctr as i64 + 25 + j) as u64;
+                rid += 1;
+                ptxt.push_str(&format!(
+                    "iw{rid}\tchr1\t{pl}\tchr1\t{}\t-\t+\n",
+                    pl + 50_000
+                ));
+                rid += 1;
+                ptxt.push_str(&format!(
+                    "iw{rid}\tchr1\t{pr}\tchr1\t{}\t+\t-\n",
+                    pr + 50_000
+                ));
+            }
+        }
+        // 10-lobe Micro-C array on loop 1 (402_500 & 502_500)
+        let lobes: &[(i64, char, u64)] = &[
+            (-370, '+', 18),
+            (-270, '-', 18),
+            (-200, '+', 32),
+            (-90, '-', 28),
+            (-25, '+', 24),
+            (25, '-', 24),
+            (90, '+', 28),
+            (200, '-', 32),
+            (270, '+', 18),
+            (370, '-', 18),
+        ];
+        for &ctr in &[402_500u64, 502_500] {
+            for &(off, st, reps) in lobes {
+                for r in 0..reps {
+                    let pos = (ctr as i64 + off + (r % 5) as i64 * 4) as u64;
+                    rid += 1;
+                    ptxt.push_str(&format!(
+                        "mc{rid}\tchr1\t{pos}\tchr1\t{}\t{st}\t-\n",
+                        pos + 50_000
+                    ));
+                }
+            }
+        }
+        std::fs::write(&pairs, ptxt).unwrap();
+
+        let out = refine_loops_from_pairs(&bedpe, &pairs, &RefineConfig::default()).unwrap();
+        assert_eq!(out.resolved_protocol, ResolvedProtocol::Dual);
+        assert_eq!(out.loops[0].1.loop_class, "STRUCTURAL");
+        assert_eq!(out.loops[1].1.loop_class, "STRUCTURAL");
+        assert!(out.loops[1].1.anchor1.summit_bp.abs_diff(402_500) <= 25);
+        assert!(out.loops[1].1.anchor1.nuc_dipole_z >= 3.0);
     }
 }
