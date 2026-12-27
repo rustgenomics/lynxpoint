@@ -1,0 +1,24 @@
+[package]
+name = "lynxpoint-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Core pure-Rust engine for base-pair chromatin loop anchor refinement, protocol-adaptive CTCF footprinting, extrusion polarity, and four-strand QC"
+readme = "../../README.md"
+keywords.workspace = true
+categories = ["science::bioinformatics", "algorithms"]
+
+[lints]
+workspace = true
+
+[dependencies]
+flate2.workspace = true
+rayon.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
