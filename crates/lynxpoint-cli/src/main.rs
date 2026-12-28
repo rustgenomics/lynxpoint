@@ -10,10 +10,40 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use tracing::info;
 use tracing_subscriber::EnvFilter;
 
+use lynxpoint_core::balance::{
+    BalancePreset, CoolerBalanceConfig, balance_cooler, cooler_has_weight_column,
+    write_cooler_weights, write_weights_tsv,
+};
+use lynxpoint_core::blacklist::Blacklist;
+use lynxpoint_core::expected::{BalanceMode, IceConfig};
+use lynxpoint_core::io::CoolerUri;
 use lynxpoint_core::refine::{
     DEFAULT_CTCF_SCORE_THRESHOLD, DEFAULT_DIR_Z_THRESHOLD, DEFAULT_MIN_R250_READS, MAX_LOOP_PAD_BP,
     PairPosConvention, RefineConfig, RefineProtocol, refine_loops_from_pairs, write_refined_bedpe,
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum CliBalanceNorm {
+    Robust,
+    Ice,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum CliBalancePreset {
+    Diploid,
+    Cancer,
+    Ecdna,
+}
+
+impl From<CliBalancePreset> for BalancePreset {
+    fn from(v: CliBalancePreset) -> Self {
+        match v {
+            CliBalancePreset::Diploid => Self::Diploid,
+            CliBalancePreset::Cancer => Self::Cancer,
+            CliBalancePreset::Ecdna => Self::Ecdna,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum CliRefineProtocol {
@@ -61,10 +91,108 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Commands {
+    /// Compute Cooler-compatible cis balancing weights (`--norm robust` Huber-IRLS or `--norm ice`)
+    /// directly in pure Rust and write `bins/<name>` in-place into `.cool`/`.mcool` (and/or TSV).
+    Balance(BalanceArgs),
+
     /// Super-resolve loop anchors to base-pair summits, classify structural vs. non-structural
     /// loops via protocol-adaptive MNase footprints, score functional extrusion polarity, and
     /// run four-strand / sub-bin dispersion artifact QC directly from `.pairs` / `.pairs.gz`.
     Refine(RefineArgs),
+}
+
+#[derive(Debug, Args)]
+struct BalanceArgs {
+    /// Input Cooler URI: `.cool`, `.mcool`, or `.mcool::resolutions/<bp>`
+    cool_uri: String,
+
+    /// Resolution(s) in bp when passing `.mcool` without `::resolutions/<bp>` (comma-separated, e.g. `-r 1000,5000`)
+    #[arg(short = 'r', long = "resolution", value_delimiter = ',')]
+    resolutions: Vec<u64>,
+
+    /// Chromosomes to balance (comma-separated or repeated; default: all chromosomes)
+    #[arg(short = 'c', long = "chroms", value_delimiter = ',')]
+    chroms: Vec<String>,
+
+    /// Cis balancing algorithm (`robust` Huber-IRLS or `ice` Sinkhorn-Knopp)
+    #[arg(long = "norm", value_enum, default_value_t = CliBalanceNorm::Robust)]
+    norm: CliBalanceNorm,
+
+    /// Parameter preset for `--norm robust` (`diploid`, `cancer`, or `ecdna`); explicit flags override preset values
+    #[arg(long = "preset", value_enum, default_value_t = CliBalancePreset::Diploid)]
+    preset: CliBalancePreset,
+
+    /// Weight column name to store under `bins/` (default: `robust_weight` for robust, `weight` for ice)
+    #[arg(short = 'n', long = "name")]
+    name: Option<String>,
+
+    /// Overwrite existing `bins/<name>` dataset in-place if already present
+    #[arg(short = 'f', long = "force")]
+    force: bool,
+
+    /// Keep geometric-mean-1 raw-count scale for `--norm robust` instead of Cooler's mean-marginal = 1.0 scale
+    #[arg(long = "raw-scale")]
+    raw_scale: bool,
+
+    /// Also (or only, with `--no-write-cooler`) write a 4-column TSV (`chrom\tstart\tend\t<name>`); `-` writes to stdout
+    #[arg(long = "tsv")]
+    tsv: Option<PathBuf>,
+
+    /// Skip modifying the input `.cool`/`.mcool` file in-place (requires `--tsv`)
+    #[arg(long = "no-write-cooler", requires = "tsv")]
+    no_write_cooler: bool,
+
+    /// Optional BED/BED.gz blacklist to mask overlapping bins before fitting
+    #[arg(long = "blacklist")]
+    blacklist: Option<PathBuf>,
+
+    /// Number of near diagonals to exclude from balancing (default: 2)
+    #[arg(long = "ignore-diags", default_value_t = 2)]
+    ignore_diags: usize,
+
+    /// Maximum cis interaction distance in bp (`0` = full chromosome; default: 2 Mb at <=2 kb, 10 Mb at >=5 kb)
+    #[arg(long = "max-dist")]
+    max_dist: Option<u64>,
+
+    /// Minimum nonzero cis pixels per bin (default: 10)
+    #[arg(long = "min-nnz", default_value_t = 10)]
+    min_nnz: usize,
+
+    /// Minimum cis marginal count per bin (default: 0.0)
+    #[arg(long = "min-count", default_value_t = 0.0)]
+    min_count: f64,
+
+    /// Lower-tail MAD cutoff on log-marginals (default: 5.0; 0 disables)
+    #[arg(long = "mad-max", default_value_t = 5.0)]
+    mad_max: f64,
+
+    /// Huber tuning constant `delta` in standardized residual space for `--norm robust` (default: 1.345)
+    #[arg(long = "huber-delta", default_value_t = 1.345)]
+    huber_delta: f64,
+
+    /// Maximum multiplicative bias fold-change (`b_i in [1/fold, fold]`) for `--norm robust` (overrides `--preset`)
+    #[arg(long = "max-bias-fold")]
+    max_bias_fold: Option<f64>,
+
+    /// Scale-invariant MAP L2 Gaussian prior strength on `u_i = ln(b_i)` for `--norm robust` (overrides `--preset`)
+    #[arg(long = "bias-ridge")]
+    bias_ridge: Option<f64>,
+
+    /// Maximum balancing iterations (default: 50 for robust, 200 for ice)
+    #[arg(long = "max-iters")]
+    max_iters: Option<usize>,
+
+    /// Convergence tolerance (default: 1e-4 for robust, 1e-5 for ice)
+    #[arg(long = "tol")]
+    tol: Option<f64>,
+
+    /// Number of Rayon worker threads (default: all logical cores; output is bit-deterministic)
+    #[arg(short = 't', long = "threads")]
+    threads: Option<usize>,
+
+    /// Verbose progress logging
+    #[arg(short = 'v', long = "verbose")]
+    verbose: bool,
 }
 
 #[derive(Debug, Args)]
@@ -281,9 +409,193 @@ fn run_refine(args: &RefineArgs) -> Result<()> {
     Ok(())
 }
 
+fn run_balance(args: &BalanceArgs) -> Result<()> {
+    let level = if args.verbose { "info" } else { "warn" };
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(level)),
+        )
+        .with_target(true)
+        .init();
+
+    if let Some(t) = args.threads {
+        if t == 0 {
+            bail!("--threads must be >= 1");
+        }
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(t)
+            .build_global()
+            .context("Failed to initialize Rayon thread pool")?;
+    }
+
+    if !args.min_count.is_finite() || args.min_count < 0.0 {
+        bail!("--min-count must be finite and >= 0");
+    }
+    if !args.mad_max.is_finite() || args.mad_max < 0.0 {
+        bail!("--mad-max must be finite and >= 0");
+    }
+    if !args.huber_delta.is_finite() || args.huber_delta <= 0.0 {
+        bail!("--huber-delta must be finite and > 0");
+    }
+    if let Some(f) = args.max_bias_fold
+        && (!f.is_finite() || f < 1.0)
+    {
+        bail!("--max-bias-fold must be finite and >= 1.0");
+    }
+    if let Some(r) = args.bias_ridge
+        && (!r.is_finite() || r < 0.0)
+    {
+        bail!("--bias-ridge must be finite and >= 0.0");
+    }
+    if let Some(tol) = args.tol
+        && (!tol.is_finite() || tol <= 0.0)
+    {
+        bail!("--tol must be finite and > 0");
+    }
+
+    let weight_name = args.name.clone().unwrap_or_else(|| match args.norm {
+        CliBalanceNorm::Robust => "robust_weight".to_string(),
+        CliBalanceNorm::Ice => "weight".to_string(),
+    });
+
+    let mode = match args.norm {
+        CliBalanceNorm::Robust => {
+            let preset: BalancePreset = args.preset.into();
+            let mut rc = preset.robust_config();
+            rc.ignore_diags = args.ignore_diags;
+            rc.min_nnz = args.min_nnz;
+            rc.min_count = args.min_count;
+            rc.mad_max = args.mad_max;
+            rc.huber_delta = args.huber_delta;
+            if let Some(f) = args.max_bias_fold {
+                rc.max_bias_fold = f;
+            }
+            if let Some(r) = args.bias_ridge {
+                rc.bias_ridge = r;
+            }
+            if let Some(it) = args.max_iters {
+                rc.max_iters = it;
+            }
+            if let Some(tol) = args.tol {
+                rc.tol = tol;
+            }
+            BalanceMode::Robust(rc)
+        }
+        CliBalanceNorm::Ice => {
+            let mut ic = IceConfig {
+                ignore_diags: args.ignore_diags,
+                min_nnz: args.min_nnz,
+                min_count: args.min_count,
+                mad_max: args.mad_max,
+                ..IceConfig::default()
+            };
+            if let Some(it) = args.max_iters {
+                ic.max_iters = it;
+            }
+            if let Some(tol) = args.tol {
+                ic.tol = tol;
+            }
+            BalanceMode::Ice(ic)
+        }
+    };
+
+    let blacklist = match args.blacklist {
+        Some(ref path) => Some(
+            Blacklist::from_bed(path)
+                .with_context(|| format!("Failed to load blacklist '{}'", path.display()))?,
+        ),
+        None => None,
+    };
+
+    let resolutions: Vec<Option<u64>> = if args.resolutions.is_empty() {
+        vec![None]
+    } else {
+        if args.cool_uri.contains("::") {
+            bail!(
+                "Cannot combine --resolution with an explicit Cooler group URI '{}'",
+                args.cool_uri
+            );
+        }
+        if args.resolutions.len() > 1 && args.tsv.is_some() {
+            bail!("--tsv cannot be combined with multiple --resolution values");
+        }
+        args.resolutions.iter().copied().map(Some).collect()
+    };
+
+    let chroms_opt = if args.chroms.is_empty() {
+        None
+    } else {
+        Some(args.chroms.clone())
+    };
+
+    let cfg = CoolerBalanceConfig {
+        mode,
+        max_dist_bp: args.max_dist,
+        weight_name: weight_name.clone(),
+        force: args.force,
+        raw_scale: args.raw_scale,
+        chroms: chroms_opt,
+    };
+
+    for res_opt in resolutions {
+        let parsed_uri = CoolerUri::parse(&args.cool_uri, res_opt)?;
+        if !args.no_write_cooler
+            && !args.force
+            && cooler_has_weight_column(&parsed_uri, &weight_name)?
+        {
+            let grp = if parsed_uri.group.is_empty() {
+                "bins".to_string()
+            } else {
+                format!("{}/bins", parsed_uri.group)
+            };
+            bail!(
+                "Weight column '{grp}/{weight_name}' already exists in '{}' (pass --force to overwrite or --name <col>)",
+                parsed_uri.path.display()
+            );
+        }
+
+        let result = balance_cooler(&args.cool_uri, res_opt, &cfg, blacklist.as_ref())?;
+
+        if !args.no_write_cooler {
+            write_cooler_weights(&result.uri, &result.weights, &cfg)?;
+        }
+
+        if let Some(ref tsv_path) = args.tsv {
+            if tsv_path.as_os_str() != "-" {
+                let f = File::create(tsv_path).with_context(|| {
+                    format!("Failed to create TSV output '{}'", tsv_path.display())
+                })?;
+                let mut w = BufWriter::new(f);
+                write_weights_tsv(&mut w, &result, &weight_name)?;
+                w.flush()?;
+            } else {
+                let stdout = std::io::stdout();
+                let mut w = BufWriter::new(stdout.lock());
+                write_weights_tsv(&mut w, &result, &weight_name)?;
+                w.flush()?;
+            }
+        }
+
+        info!(
+            resolution = result.resolution,
+            weight_name = %weight_name,
+            chroms_balanced = result.n_chroms_balanced,
+            valid_bins = result.n_bins_valid,
+            masked_bins = result.n_bins_masked,
+            wrote_cooler = !args.no_write_cooler,
+            elapsed_secs = format_args!("{:.3}", result.elapsed_secs),
+            "Finished lynxpoint balance"
+        );
+    }
+
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
+        Commands::Balance(ref args) => run_balance(args),
         Commands::Refine(ref args) => run_refine(args),
     }
 }

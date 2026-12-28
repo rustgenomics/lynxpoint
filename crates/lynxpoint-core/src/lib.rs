@@ -5,5 +5,10 @@
 //!
 //! See [`refine::refine_loops_from_pairs`] and [`refine::RefineConfig`] for the primary entry point.
 
+pub mod balance;
+pub mod blacklist;
+pub mod expected;
+pub mod io;
 pub mod math;
+pub mod matrix;
 pub mod refine;
