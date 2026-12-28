@@ -311,6 +311,12 @@ pub fn run_call(args: &CallArgs) -> Result<()> {
             .context("failed to configure Rayon thread pool")?;
     }
 
+    let _ = run_call_core(args)?;
+    Ok(())
+}
+
+/// Core loop-calling execution (without initializing logging or Rayon), reusable by `lynxpoint run`.
+pub(crate) fn run_call_core(args: &CallArgs) -> Result<usize> {
     let t0 = Instant::now();
     if args.method == CallMethod::Deconvolve {
         let n_loops = execute_deconvolve(args)?;
@@ -320,7 +326,7 @@ pub fn run_call(args: &CallArgs) -> Result<()> {
             elapsed_secs = format_args!("{:.3}", t0.elapsed().as_secs_f64()),
             "Finished lynxpoint call"
         );
-        return Ok(());
+        return Ok(n_loops);
     }
 
     let output = execute_hiccups(args)?;
@@ -338,13 +344,14 @@ pub fn run_call(args: &CallArgs) -> Result<()> {
         writer.flush()?;
     }
 
+    let n_loops = output.len();
     info!(
         method = "hiccups",
-        total_loops = output.len(),
+        total_loops = n_loops,
         elapsed_secs = format_args!("{:.3}", t0.elapsed().as_secs_f64()),
         "Finished lynxpoint call"
     );
-    Ok(())
+    Ok(n_loops)
 }
 
 fn is_pairs_input(input: &str) -> bool {

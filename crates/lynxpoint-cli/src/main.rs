@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod call_hiccups;
+mod run_pipeline;
 
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -13,6 +14,7 @@ use tracing::info;
 use tracing_subscriber::EnvFilter;
 
 use crate::call_hiccups::{CallArgs, run_call};
+use crate::run_pipeline::{RunArgs, run_pipeline};
 use lynxpoint_core::balance::{
     BalancePreset, CoolerBalanceConfig, balance_cooler, cooler_has_weight_column,
     write_cooler_weights, write_weights_tsv,
@@ -125,6 +127,10 @@ enum Commands {
     /// Call chromatin loops directly from `.mcool`, `.cool`, or `.pairs`/`.pairs.gz`
     /// (`--method hiccups` multi-res banded-CSR or `--method deconvolve` OMP PSF deconvolution).
     Call(Box<CallArgs>),
+
+    /// Single-command end-to-end 3D-genome pipeline: `.pairs`/`.pairs.gz` -> optional `.cool`/`.mcool`
+    /// -> balance + loop calling (`hiccups` or `deconvolve`) -> base-pair `refine` & QC.
+    Run(Box<RunArgs>),
 
     /// Super-resolve loop anchors to base-pair summits, classify structural vs. non-structural
     /// loops via protocol-adaptive MNase footprints, score functional extrusion polarity, and
@@ -806,6 +812,7 @@ fn main() -> Result<()> {
         Commands::Bin(ref args) => run_bin(args),
         Commands::Balance(ref args) => run_balance(args),
         Commands::Call(ref args) => run_call(args),
+        Commands::Run(ref args) => run_pipeline(args),
         Commands::Refine(ref args) => run_refine(args),
     }
 }
