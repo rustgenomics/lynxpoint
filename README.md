@@ -1,43 +1,117 @@
-# Lynxpoint
+# Lynxpoint (`dev` branch)
 
-Single-pass, memory-bounded Rust framework for base-pair decoding of chromatin loop anchors, protocol-adaptive CTCF footprints, cohesin extrusion polarity, and four-strand quality control directly from raw 3D genome contact pairs (`.pairs` / `.pairs.gz` / BGZF).
+> **Branch note:** This `dev` branch adds pure-Rust Cooler binning (`bin`), Huber-IRLS robust and cis ICE balancing (`balance`), hybrid HiCCUPS / OMP deconvolution loop calling (`call`), and an end-to-end single-command pipeline (`run`) on top of `refine`. The `main` branch (`v0.1.x`) remains focused on caller-agnostic `refine` through manuscript publication.
 
-Lynxpoint operates downstream of any binned loop caller (`cooltools dots`, `Mustache`, `Peakachu`, `HiCCUPS`, or published 4DN/ENCODE loop catalogs) without ChIP-seq, sequence motifs, or blacklists.
+Pure-Rust (`#![forbid(unsafe_code)]`, zero C/HDF5 dependencies), CPU-only, bit-deterministic 3D-genome toolkit—taking raw 4DN contact pairs (`.pairs` / `.pairs.gz` / BGZF) or Coolers (`.cool` / `.mcool`) straight to balanced contact maps, chromatin loops, TAD barriers, directional extrusion stripes, and base-pair-resolved CTCF footprints, cohesin extrusion polarity, and four-strand quality control.
 
-## Features (`lynxpoint refine`)
+## Subcommands
 
-- **Base-pair anchor summit refinement:** Hybrid 1D distal ($\ge 10\text{ kb}$) $\times$ per-loop 2D KDE ($\sigma = 150\text{ bp}$) summit localization at 10 bp resolution, plus 10-lobe nucleosome-array fine-centering in Micro-C.
-- **Protocol auto-detection (`auto`):** Automatically calibrates flanking background and resolves:
-  - `intact` — ENCODE4 intact Hi-C and lighter-digested Micro-C (inner cleavage walls at $\pm[15, 75)\text{ bp}$ gated by depth-invariant sharpness and FWHM).
-  - `microc` — deep mononucleosome Micro-C (zero-shape 10-lobe matched filter combining the central 80 bp sub-nucleosomal CTCF particle with phased $\pm 1$ and $\pm 2$ nucleosomes).
-  - `non_mnase` — automatic guardrail for DNase I Hi-C, restriction Hi-C, degraded solid tissues, or global CTCF depletion (suppresses footprint calls while retaining summits, polarity, and four-strand QC).
-  - `dual` — per-anchor fallback when fewer than 20 covered calibration anchors are available.
-- **Functional cohesin extrusion polarity:** Measures distal ($\ge 10\text{ kb}$) rightward-versus-leftward mate asymmetry within $\pm 150\text{ bp}$ of each refined summit (`dist_dir_frac`, `dist_dir_z`, and $|z| \ge 2.0$-gated `inferred_strand`).
-- **Blacklist-free pre-calibration QC:** Evaluates per-loop four-strand uniformity ($\chi^2_3$ + same-strand deviation) and 50 bp spatial pileup dispersion (`--restriction` disables cut-site pileup flags for restriction-enzyme Hi-C/HiChIP/PCHi-C).
-- **Fast, memory-bounded, thread-deterministic:** Pure Rust (`#![forbid(unsafe_code)]`), parallel BGZF inflation via `zlib-rs`, memory proportional to padded anchor territory (observed peak <1.6 GB RSS on 3.2 billion pairs / 141k loops), and bit-identical output across `--threads` on a given platform.
+| Subcommand | Purpose | Inputs | Primary Outputs |
+|---|---|---|---|
+| **`lynxpoint run`** | End-to-end pipeline (`[bin] -> balance -> call -> refine`) | `.pairs` / `.pairs.gz` (+ optional `--cool`) | `<prefix>.loops.bedpe`, `<prefix>.refined.bedpe` (+ optional `.cool`/`.mcool`, `.barriers.bed`, `.stripes.bed`, `.sv.bedpe`) |
+| **`lynxpoint bin`** | Pure-Rust `.pairs` → `.cool` / multi-res `.mcool` + optional single-pass balancing | `.pairs` / `.pairs.gz` (1 or more) | Cooler v3 `.cool` or MCOOL v2 `.mcool` (gzip-6, Python `cooler`/`h5py` compatible) |
+| **`lynxpoint balance`** | Pure-Rust in-place `.cool`/`.mcool` balancing (`--norm robust` Huber-IRLS or `--norm ice`) | `.cool` / `.mcool` | In-place `bins/<name>` dataset (`robust_weight` / `weight`) and/or 4-column TSV |
+| **`lynxpoint call`** | Hybrid loop caller (`--method hiccups` multi-res banded-CSR or `--method deconvolve` OMP PSF + NB-LRT) | `.mcool`, `.cool`, or `.pairs`/`.pairs.gz` | BEDPE loop calls (+ optional `--barriers-out`, `--stripes-out`, `--sv-out`) |
+| **`lynxpoint refine`** | Caller-agnostic base-pair anchor summits, protocol-adaptive CTCF footprints, extrusion polarity & 4-strand QC | Any 6+ col BEDPE + `.pairs`/`.pairs.gz` | Refined BEDPE (+27 columns; optional `--replace-coords`) |
 
-## Installation
+---
 
-### From crates.io
-
-```bash
-cargo install --locked lynxpoint
-```
-
-### Prebuilt binaries
-
-Download portable `x86_64` / `aarch64` Linux (`glibc >= 2.34`) and macOS tarballs from [GitHub Releases](https://github.com/rustgenomics/lynxpoint/releases).
-
-### From source (Rust ≥ 1.88)
+## Installation (from `dev` source, Rust ≥ 1.88)
 
 ```bash
 git clone https://github.com/rustgenomics/lynxpoint.git
 cd lynxpoint
+git checkout dev
 cargo build --release --bin lynxpoint
-./target/release/lynxpoint --version
+./target/release/lynxpoint --help
 ```
 
+*(For the published `v0.1.x` `refine`-only release, use `cargo install --locked lynxpoint` or [GitHub Releases](https://github.com/rustgenomics/lynxpoint/releases).)*
+
+---
+
 ## Quick Start
+
+### 1. End-to-End Single-Command Pipeline (`lynxpoint run`)
+
+```bash
+# Zero-Cooler 5 kb workflow (auto -> hiccups + robust cancer balancing + base-pair refine)
+lynxpoint run sample.pairs.gz -o results/sample \
+  -r 5000 --norm robust --norm-preset cancer --blacklist hg38-blacklist.v3.bed -t 8 -v
+
+# High-resolution 1 kb workflow (auto -> OMP deconvolve + barriers/stripes/SV + refine)
+# with optional pure-Rust .cool output containing embedded robust_weight
+lynxpoint run sample.pairs.gz -o results/sample_1kb \
+  -r 1000 --norm robust --norm-preset diploid --write-cooler -t 8 -v
+
+# Multi-resolution 1 kb + 5 kb call (auto -> hiccups) + refine
+lynxpoint run sample.pairs.gz -o results/sample_mr \
+  -r 1000,5000 --norm robust --norm-preset cancer -t 8 -v
+
+# Reuse an existing .mcool for calling while refining base-pair summits from .pairs.gz
+lynxpoint run sample.pairs.gz --cool sample.mcool::resolutions/5000 -o results/sample \
+  --norm auto --weight-name robust_weight -t 8 -v
+```
+
+### 2. Pure-Rust Cooler Binning & Zoomify (`lynxpoint bin`)
+
+```bash
+# Build a multi-resolution .mcool with embedded Huber-IRLS robust + cis ICE weights in one pass
+lynxpoint bin rep1.pairs.gz rep2.pairs.gz -o sample.mcool \
+  -r 1000,5000,10000,25000 --balance both --preset cancer \
+  --blacklist hg38-blacklist.v3.bed -t 8 -v
+
+# Cis-only single-resolution .cool
+lynxpoint bin sample.pairs.gz -o sample_5kb.cool -r 5000 --cis-only --balance robust -t 8
+```
+
+### 3. Pure-Rust In-Place Cooler Balancing (`lynxpoint balance`)
+
+Writes Cooler-standard chunked shuffle + deflate-6 `float64` datasets (`NaN` for masked bins, Cooler unit-marginal probability scale by default, `--raw-scale` for geometric-mean-1 raw-count scale) directly into `.cool`/`.mcool` via pure-Rust `hdf5-pure`—readable directly by Python `cooler`, `cooltools`, `Mustache`, `Peakachu`, and `h5py`.
+
+```bash
+# Robust Huber-IRLS balancing across multiple resolutions of an .mcool
+lynxpoint balance sample.mcool -r 1000,5000 --preset cancer \
+  --blacklist hg38-blacklist.v3.bed -n robust_weight -f -t 8 -v
+
+# Standard damped cis Sinkhorn-Knopp ICE
+lynxpoint balance sample.mcool -r 5000 --norm ice -n weight -f -t 8 -v
+
+# Export 4-column TSV without modifying the Cooler
+lynxpoint balance sample.cool --preset diploid --no-write-cooler --tsv weights.tsv -t 8
+```
+
+**Robust balancing presets (`--preset` / `--norm-preset`):**
+
+| Preset | `--bias-ridge` | `--max-bias-fold` | Recommended Use |
+|---|---:|---:|---|
+| `diploid` *(default)* | `0.5` | `4.0` | Diploid Micro-C / Hi-C; strong enhancer-promoter hub protection & 1 kb denoising |
+| `cancer` | `0.25` | `16.0` | Cancer / rearranged genomes with CNVs and ectopic SV blocks while preserving E-P hubs |
+| `ecdna` | `0.0` | `50.0` | Extreme focal amplicons / ecDNA (≥50× local amplification) |
+
+### 4. Hybrid Loop Calling (`lynxpoint call`)
+
+```bash
+# Fast multi-resolution banded-CSR HiCCUPS directly from .pairs.gz (or .mcool)
+lynxpoint call sample.pairs.gz -r 1000,2000,5000,10000 --norm robust --norm-preset cancer \
+  --blacklist hg38-blacklist.v3.bed -o loops_mr.bedpe -t 8 -v
+
+# Replicate consensus or pooled calling across multiple inputs
+lynxpoint call rep1.mcool rep2.mcool -r 5000 --replicate-mode consensus --norm robust -o consensus.bedpe -t 8
+lynxpoint call rep1.pairs.gz rep2.pairs.gz -r 5000 --replicate-mode pool --min-rep-count 3 -o pooled.bedpe -t 8
+
+# High-resolution sparse OMP PSF deconvolution + NB-LRT + 2D local guard (<=2 kb Micro-C / RCMC / E-P hubs)
+# with optional standalone 1D insulation barriers, directional stripes, and 50 kb SV quarantine
+lynxpoint call sample.mcool::resolutions/1000 --method deconvolve --norm robust \
+  -o loops_1kb.bedpe \
+  --barriers-out barriers_1kb.bed \
+  --stripes-out stripes_1kb.bed \
+  --sv-out sv_blocks.bedpe -t 8 -v
+```
+
+### 5. Caller-Agnostic Base-Pair Refinement & QC (`lynxpoint refine`)
+
+Works downstream of any binned loop caller (`lynxpoint call`, `cooltools dots`, `Mustache`, `Peakachu`, `HiCCUPS`, or published 4DN/ENCODE catalogs) without ChIP-seq, motifs, or blacklists:
 
 ```bash
 # Default auto-protocol refinement (intact Hi-C, Micro-C, or non-MNase guardrail)
@@ -54,50 +128,27 @@ lynxpoint refine loops.bedpe gm12878_mboi.pairs.gz --restriction -o gm12878.refi
 lynxpoint refine loops.bedpe contacts.pairs.gz --replace-coords --footprint-half-width 100 -o loops.200bp.bedpe
 ```
 
-## CLI Options (`lynxpoint refine`)
+---
 
-| Flag | Default | Description |
-|---|---|---|
-| `<BEDPE>` | required | Input 6+ column loop BEDPE/TSV (original columns preserved verbatim) |
-| `<PAIRS>` | required | Input 4DN `.pairs`, `.pairs.gz`, or BGZF contact file |
-| `-o, --output <PATH>` | `-` (stdout) | Output refined BEDPE path |
-| `--protocol <MODE>` | `auto` | Protocol regime: `auto`, `intact`, or `microc` |
-| `--pair-pos <CONV>` | `5prime` | Read-end coordinate convention: `5prime` (standard 4DN/pairtools) or `junction` |
-| `--restriction` | `false` | Restriction-enzyme Hi-C mode (disables cut-site pileup flags, sets `RESTRICTION_NA`) |
-| `--ctcf-threshold <F>` | `1.55` | Per-anchor `ctcf_score` cutoff for `STRUCTURAL` / `HYBRID` / `NON_STRUCTURAL` |
-| `--dir-z-threshold <F>` | `2.0` | Minimum `\|dist_dir_z\|` required to assign `+`/`-` `inferred_strand` |
-| `--min-r250 <F>` | `30.0` | Minimum distal reads in `±250 bp` before classifying as `LOW_COV` |
-| `--min-dist-1d <BP>` | `10000` | Minimum cis separation for 1D distal anchor tracks |
-| `--loop-pad <BP>` | auto | Padding around anchors for 2D pair collection (`0` for ≥4 kb, `1000` for <4 kb) |
-| `--smooth-sigma-bp <F>` | `150.0` | Gaussian smoothing $\sigma$ (bp) for summit localization |
-| `--replace-coords` | `false` | Replace input anchor intervals with `[summit - half_width, summit + half_width]` |
-| `--footprint-half-width <BP>` | `100` | Half-width (bp) used with `--replace-coords` |
-| `-t, --threads <N>` | all cores | Rayon worker thread count (output is bit-identical across thread counts) |
-| `-v, --verbose` | `false` | Emit calibration and runtime diagnostics to stderr |
+## Key Features & Output Formats
 
-## Input & Output Conventions
+### `lynxpoint balance` & `lynxpoint bin`
+- **Whole-chromosome Huber-IRLS (`--norm robust`):** Negative-Binomial variance-stabilized Huber-IRLS ($\sigma_{ij} = \sqrt{\mu_{ij} + 0.25\mu_{ij}^2 + 0.25}$, $\delta = 1.345$) that includes all valid zero pixels exactly via $O(n \log n)$ FFT convolution, jointly updates distance decay $E_0(d)$ and bias $b_i$, and supports scale-invariant MAP $L_2$ ridge regularization (`--bias-ridge`) plus multiplicative fold clamping (`--max-bias-fold`).
+- **Damped cis ICE (`--norm ice`):** Symmetric damped Sinkhorn–Knopp (`bias /= sqrt(norm)`), preventing the 2-cycle non-convergence oscillations seen in undamped updates on sparse 1 kb maps.
+- **Pure-Rust Cooler v3 / MCOOL v2 writer:** Supports `#columns:` auto-detection (6- or 7-column `.pairs`), `#chromsize:` / `--chrom-sizes`, exact integer coarsening (`zoomify`), and Cooler-compatible UTF-8 metadata attributes (`format="HDF5::Cooler"`, `HDF5::MCOOL`).
 
-- **Input BEDPE:** Standard 0-based half-open intervals with at least 6 tab-separated columns and uniform column count across all data rows. Comment lines (`#...`) are dropped except the first `#`-prefixed row with ≥6 columns, which is used as the output header (leading `#` stripped); if no header is present, one is synthesized (`chrom1..end2`, `col7..`).
-- **Input `.pairs`:** Standard 4DN `.pairs` / `.pairs.gz` / BGZF format with 1-based positions and `#columns:` header recommended (chromosome names must match the BEDPE exactly, e.g., `chr1` vs `1`; `+`/`-` strand columns are required for CTCF footprinting and four-strand QC).
-- **Output:** Always begins with an un-prefixed header row preserving all original BEDPE columns verbatim followed by 27 appended columns:
+### `lynxpoint call`
+- **`--method hiccups`:** Banded-CSR 4-background Juicer/`cooltools` kernel scanning with exact Poisson upper-tail BH-FDR, bounded centroid clustering, `--preset default|juicer|cooltools`, multi-resolution merging (`--require-coarse-support`), and `--replicate-mode pool|consensus`.
+- **`--method deconvolve`:** Sparse OMP Rouse Brownian-bridge PSF deconvolution + NB overdispersion $\phi(d)$ + distance-stratified `TauProfile` + post-OMP 2D local guard (resolving co-localized peaks inside dense enhancer-promoter hubs and microcompartments), plus standalone `poly_rate`-normalized sliding-diamond TAD barriers (`--barriers-out`), directional extrusion stripes (`--stripes-out`), and 50 kb SV quarantine (`--sv-out`).
 
+### `lynxpoint refine`
+Appends **27 columns** to any 6+ column input BEDPE (preserving all input columns verbatim):
 1. `summit1_bp`, `summit2_bp` — refined 0-based base-pair summit coordinates
-2. `footprint_sharp1`, `footprint_sharp2` — local 1D footprint sharpness
-3. `footprint_peak_ratio1`, `footprint_peak_ratio2` — narrow-to-wide ($\sigma = 60/150\text{ bp}$) local peak ratio
-4. `footprint_div_z1`, `footprint_div_z2` — intact inner $\pm 40\text{ bp}$ cleavage-wall strand dipole ($z_{\text{in}}$)
-5. `footprint_fwhm1_bp`, `footprint_fwhm2_bp` — scale-invariant footprint FWHM (bp)
-6. `n_pairs` — 2D read pairs inside the padded loop box
-7. `strand_chi2_p` — four-strand ligation uniformity $\chi^2_3$ upper-tail $p$-value
-8. `same_strand_frac` — fraction of stranded pairs in `++` or `--` orientations
-9. `min_iqr_bp` — minimum 2D anchor interquartile range across both loop ends (bp)
-10. `pileup_50bp_frac` — maximum fraction of loop pairs in any contiguous 50 bp window
-11. `qc_flag` — `PASS`, `LOW_READS`, `PILEUP_ARTIFACT`, `STRAND_SKEW`, `STRAND_AND_PILEUP`, or `TRANS_SKIPPED`
-12. `nuc_dipole_z1`, `nuc_dipole_z2` — 10-lobe Micro-C nucleosome + sub-nucleosomal dipole ($z_{10}$)
-13. `ctcf_score1`, `ctcf_score2` — depth-normalized, protocol-adaptive CTCF footprint score
-14. `dist_dir_frac1`, `dist_dir_frac2` — Laplace-smoothed rightward distal mate fraction
-15. `dist_dir_z1`, `dist_dir_z2` — signed distal extrusion polarity $z$-score
-16. `inferred_strand1`, `inferred_strand2` — gated *de novo* CTCF orientation (`+`, `-`, or `.`)
-17. `loop_class` — `STRUCTURAL`, `HYBRID`, `NON_STRUCTURAL`, `LOW_COV`, `NON_MNASE_NA`, `RESTRICTION_NA`, or `TRANS_SKIPPED`
+2. `footprint_sharp1`, `footprint_sharp2`, `footprint_peak_ratio1`, `footprint_peak_ratio2`, `footprint_div_z1`, `footprint_div_z2`, `footprint_fwhm1_bp`, `footprint_fwhm2_bp` — strand-resolved MNase footprint diagnostics
+3. `n_pairs`, `strand_chi2_p`, `same_strand_frac`, `min_iqr_bp`, `pileup_50bp_frac`, `qc_flag` — blacklist-free four-strand uniformity and 50 bp spatial pileup QC (`PASS`, `LOW_READS`, `PILEUP_ARTIFACT`, `STRAND_SKEW`, `STRAND_AND_PILEUP`, `TRANS_SKIPPED`)
+4. `nuc_dipole_z1`, `nuc_dipole_z2`, `ctcf_score1`, `ctcf_score2` — protocol-adaptive CTCF footprint scores (`intact`, `microc`, `non_mnase`, `dual`)
+5. `dist_dir_frac1`, `dist_dir_frac2`, `dist_dir_z1`, `dist_dir_z2`, `inferred_strand1`, `inferred_strand2` — distal ($\ge 10\text{ kb}$) functional cohesin extrusion polarity
+6. `loop_class` — `STRUCTURAL`, `HYBRID`, `NON_STRUCTURAL`, `LOW_COV`, `NON_MNASE_NA`, `RESTRICTION_NA`, or `TRANS_SKIPPED`
 
 ## License
 
