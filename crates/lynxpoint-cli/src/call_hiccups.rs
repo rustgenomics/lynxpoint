@@ -18,6 +18,12 @@ use lynxpoint_core::caller::{
     write_merged_bedpe,
 };
 use lynxpoint_core::cluster::{ClusterConfig, LoopCall};
+use lynxpoint_core::deconv::deconvolve::{BiophysicalLoop, SvCandidate};
+use lynxpoint_core::deconv::pipeline::{
+    DeconvCallConfig, apply_global_bh_fdr, call_chrom_deconvolve, write_barriers_bed_header,
+    write_chrom_barriers_bed, write_chrom_stripes_bed, write_deconv_loops_bedpe,
+    write_stripes_bed_header, write_sv_bedpe,
+};
 use lynxpoint_core::expected::{BalanceMode, IceConfig, RobustConfig, balance_matrix};
 use lynxpoint_core::io::{
     CoolerLoadOptions, CoolerReader, PairsMultiLoadOptions, load_pairs_file_multi_res_with_norm,
@@ -305,13 +311,18 @@ pub fn run_call(args: &CallArgs) -> Result<()> {
             .context("failed to configure Rayon thread pool")?;
     }
 
+    let t0 = Instant::now();
     if args.method == CallMethod::Deconvolve {
-        bail!(
-            "`--method deconvolve` is being wired in the next step; use `--method hiccups` for now"
+        let n_loops = execute_deconvolve(args)?;
+        info!(
+            method = "deconvolve",
+            total_loops = n_loops,
+            elapsed_secs = format_args!("{:.3}", t0.elapsed().as_secs_f64()),
+            "Finished lynxpoint call"
         );
+        return Ok(());
     }
 
-    let t0 = Instant::now();
     let output = execute_hiccups(args)?;
 
     if args.output == "-" {
@@ -1374,4 +1385,164 @@ fn run_pairs(
             })
         }
     }
+}
+
+fn execute_deconvolve(args: &CallArgs) -> Result<usize> {
+    if args.inputs.len() != 1 {
+        bail!("`--method deconvolve` currently expects a single input (.cool/.mcool or .pairs/.pairs.gz)");
+    }
+    if args.resolution.len() > 1 {
+        bail!("`--method deconvolve` expects a single resolution (use `--method hiccups` for multi-resolution merging)");
+    }
+
+    let is_pairs = is_pairs_input(&args.inputs[0]);
+    let req_res = args.resolution.first().copied();
+    if is_pairs && req_res.is_none() {
+        bail!("--resolution <bp> is required for .pairs / .pairs.gz inputs");
+    }
+
+    let (forced_balance, raw_balance_mode) = resolve_balance_modes(args);
+    let blacklist = match &args.blacklist {
+        Some(path) => Some(
+            Blacklist::from_bed(path)
+                .with_context(|| format!("failed to load blacklist BED '{}'", path.display()))?,
+        ),
+        None => None,
+    };
+
+    let mut dcfg = DeconvCallConfig::default();
+    if let Some(fdr) = args.fdr {
+        if !fdr.is_finite() || fdr <= 0.0 || fdr > 1.0 {
+            bail!("--fdr must be finite and in (0, 1] (got {fdr})");
+        }
+        dcfg.deconvolve.fdr = fdr;
+    }
+
+    // Open optional streamed writers for barriers and stripes so Model1D never stays in RAM.
+    let mut barriers_writer: Option<BufWriter<File>> = match &args.barriers_out {
+        Some(p) => {
+            let mut w = BufWriter::new(
+                File::create(p)
+                    .with_context(|| format!("failed to create barriers BED '{}'", p.display()))?,
+            );
+            write_barriers_bed_header(&mut w)?;
+            Some(w)
+        }
+        None => None,
+    };
+    let mut stripes_writer: Option<BufWriter<File>> = match &args.stripes_out {
+        Some(p) => {
+            let mut w = BufWriter::new(
+                File::create(p)
+                    .with_context(|| format!("failed to create stripes BED '{}'", p.display()))?,
+            );
+            write_stripes_bed_header(&mut w)?;
+            Some(w)
+        }
+        None => None,
+    };
+
+    let mut all_loops: Vec<BiophysicalLoop> = Vec::new();
+    let mut all_svs: Vec<SvCandidate> = Vec::new();
+    let mut total_m_eff = 0usize;
+    let mut barrier_id = 0usize;
+    let mut stripe_id = 0usize;
+
+    let mut process_chrom = |data: &ChromData| -> Result<()> {
+        let res = call_chrom_deconvolve(data, &dcfg);
+        if let Some(ref mut bw) = barriers_writer {
+            write_chrom_barriers_bed(bw, &res.barriers, &mut barrier_id)?;
+        }
+        if let Some(ref mut sw) = stripes_writer {
+            write_chrom_stripes_bed(sw, &res.chrom, res.chrom_len_bp, &res.model, &mut stripe_id)?;
+        }
+        total_m_eff += res.output.m_eff;
+        all_loops.extend(res.output.loops);
+        all_svs.extend(res.output.sv_candidates);
+        Ok(())
+    };
+
+    if is_pairs {
+        let res_bp = req_res.expect("checked above");
+        let max_dist_bp = args
+            .max_dist
+            .unwrap_or(if res_bp <= 2_000 { 2_000_000 } else { 10_000_000 });
+        let max_dist_bins = (max_dist_bp / res_bp).max(20) as usize;
+        let chrom_sizes = match &args.chrom_sizes {
+            Some(p) => read_chrom_sizes(p)
+                .with_context(|| format!("failed to read chrom sizes '{}'", p.display()))?,
+            None => HashMap::new(),
+        };
+        let multi_opts = PairsMultiLoadOptions {
+            resolutions: vec![(res_bp, max_dist_bins)],
+            chrom_filter: args.chroms.clone(),
+            chrom_sizes,
+            ice: IceConfig::default(),
+        };
+        let path = PathBuf::from(&args.inputs[0]);
+        let mut by_res = load_pairs_file_multi_res_with_norm(
+            &path,
+            &multi_opts,
+            blacklist.as_ref(),
+            raw_balance_mode,
+        )
+        .with_context(|| format!("failed to load pairs file '{}'", path.display()))?;
+        if let Some(chroms) = by_res.pop() {
+            for data in chroms {
+                process_chrom(&data)?;
+            }
+        }
+    } else {
+        let reader = CoolerReader::open(&args.inputs[0], req_res)
+            .with_context(|| format!("failed to open Cooler '{}'", args.inputs[0]))?;
+        let res_bp = reader.resolution();
+        let max_dist_bp = args
+            .max_dist
+            .unwrap_or(if res_bp <= 2_000 { 2_000_000 } else { 10_000_000 });
+        let max_dist_bins = (max_dist_bp / res_bp).max(20) as usize;
+        let target_chroms =
+            resolve_and_validate_cooler_chroms(std::slice::from_ref(&reader), &args.chroms)?;
+        let load_opts = CoolerLoadOptions {
+            weight_name: args.weight_name.clone(),
+            max_dist_bins,
+            default_ignore_diags: 2,
+            balance_if_missing: true,
+        };
+        for chrom in &target_chroms {
+            let data = reader
+                .load_chrom_with_norm(chrom, &load_opts, blacklist.as_ref(), forced_balance)
+                .with_context(|| format!("failed to load chromosome '{chrom}'"))?;
+            process_chrom(&data)?;
+        }
+    }
+
+    if let Some(mut bw) = barriers_writer {
+        bw.flush()?;
+    }
+    if let Some(mut sw) = stripes_writer {
+        sw.flush()?;
+    }
+
+    apply_global_bh_fdr(&mut all_loops, total_m_eff, dcfg.deconvolve.fdr);
+
+    if let Some(ref sv_path) = args.sv_out {
+        let mut w = BufWriter::new(
+            File::create(sv_path)
+                .with_context(|| format!("failed to create SV BEDPE '{}'", sv_path.display()))?,
+        );
+        write_sv_bedpe(&mut w, &all_svs)?;
+    }
+
+    if args.output == "-" {
+        let stdout = io::stdout();
+        let mut writer = BufWriter::new(stdout.lock());
+        write_deconv_loops_bedpe(&mut writer, &all_loops)?;
+    } else {
+        let f = File::create(&args.output)
+            .with_context(|| format!("failed to create output file '{}'", args.output))?;
+        let mut writer = BufWriter::new(f);
+        write_deconv_loops_bedpe(&mut writer, &all_loops)?;
+    }
+
+    Ok(all_loops.len())
 }

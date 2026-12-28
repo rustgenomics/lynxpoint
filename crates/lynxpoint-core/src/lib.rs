@@ -10,6 +10,7 @@ pub mod bin_cool;
 pub mod blacklist;
 pub mod caller;
 pub mod cluster;
+pub mod deconv;
 pub mod expected;
 pub mod io;
 pub mod kernels;
