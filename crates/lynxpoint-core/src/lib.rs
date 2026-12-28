@@ -8,8 +8,13 @@
 pub mod balance;
 pub mod bin_cool;
 pub mod blacklist;
+pub mod caller;
+pub mod cluster;
 pub mod expected;
 pub mod io;
+pub mod kernels;
 pub mod math;
 pub mod matrix;
+pub mod merge;
 pub mod refine;
+pub mod stats;

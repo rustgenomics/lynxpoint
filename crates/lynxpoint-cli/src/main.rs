@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+mod call_hiccups;
+
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -10,6 +12,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use tracing::info;
 use tracing_subscriber::EnvFilter;
 
+use crate::call_hiccups::{CallArgs, run_call};
 use lynxpoint_core::balance::{
     BalancePreset, CoolerBalanceConfig, balance_cooler, cooler_has_weight_column,
     write_cooler_weights, write_weights_tsv,
@@ -118,6 +121,10 @@ enum Commands {
     /// Compute Cooler-compatible cis balancing weights (`--norm robust` Huber-IRLS or `--norm ice`)
     /// directly in pure Rust and write `bins/<name>` in-place into `.cool`/`.mcool` (and/or TSV).
     Balance(BalanceArgs),
+
+    /// Call chromatin loops directly from `.mcool`, `.cool`, or `.pairs`/`.pairs.gz`
+    /// (`--method hiccups` multi-res banded-CSR or `--method deconvolve` OMP PSF deconvolution).
+    Call(Box<CallArgs>),
 
     /// Super-resolve loop anchors to base-pair summits, classify structural vs. non-structural
     /// loops via protocol-adaptive MNase footprints, score functional extrusion polarity, and
@@ -798,6 +805,7 @@ fn main() -> Result<()> {
     match cli.command {
         Commands::Bin(ref args) => run_bin(args),
         Commands::Balance(ref args) => run_balance(args),
+        Commands::Call(ref args) => run_call(args),
         Commands::Refine(ref args) => run_refine(args),
     }
 }
