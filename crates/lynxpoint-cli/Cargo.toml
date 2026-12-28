@@ -21,7 +21,7 @@ workspace = true
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
-lynxpoint-core = { version = "0.1.1", path = "../lynxpoint-core" }
+lynxpoint-core = { version = "0.2.0", path = "../lynxpoint-core" }
 rayon.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

@@ -6,13 +6,13 @@ members = [
 resolver = "3"
 
 [workspace.package]
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
 repository = "https://github.com/rustgenomics/lynxpoint"
 authors = ["Lynxpoint contributors"]
-description = "Single-pass base-pair decoding of chromatin loop anchors, CTCF footprints, and extrusion polarity from raw 3D genome reads"
+description = "Pure-Rust 3D-genome toolkit for Cooler binning, robust Huber-IRLS/ICE balancing, hybrid loop calling, and base-pair chromatin anchor refinement"
 keywords = ["bioinformatics", "genomics", "micro-c", "hic", "chromatin-loops"]
 categories = ["science::bioinformatics", "command-line-utilities"]
 

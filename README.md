@@ -1,6 +1,4 @@
-# Lynxpoint (`dev` branch)
-
-> **Branch note:** This `dev` branch adds pure-Rust Cooler binning (`bin`), Huber-IRLS robust and cis ICE balancing (`balance`), hybrid HiCCUPS / OMP deconvolution loop calling (`call`), and an end-to-end single-command pipeline (`run`) on top of `refine`. The `main` branch (`v0.1.x`) remains focused on caller-agnostic `refine` through manuscript publication.
+# Lynxpoint
 
 Pure-Rust (`#![forbid(unsafe_code)]`, zero C/HDF5 dependencies), CPU-only, bit-deterministic 3D-genome toolkit—taking raw 4DN contact pairs (`.pairs` / `.pairs.gz` / BGZF) or Coolers (`.cool` / `.mcool`) straight to balanced contact maps, chromatin loops, TAD barriers, directional extrusion stripes, and base-pair-resolved CTCF footprints, cohesin extrusion polarity, and four-strand quality control.
 
@@ -16,17 +14,34 @@ Pure-Rust (`#![forbid(unsafe_code)]`, zero C/HDF5 dependencies), CPU-only, bit-d
 
 ---
 
-## Installation (from `dev` source, Rust ≥ 1.88)
+## Installation
+
+### Prebuilt Binaries (Linux `x86_64`/`aarch64` & macOS Apple Silicon/Intel)
+
+Download the latest tarball from [GitHub Releases](https://github.com/rustgenomics/lynxpoint/releases):
+
+```bash
+# Example (macOS Apple Silicon):
+curl -fsSL https://github.com/rustgenomics/lynxpoint/releases/latest/download/lynxpoint-v0.2.0-aarch64-apple-darwin.tar.gz \
+  | tar -xz --strip-components=1 -C ~/.local/bin
+```
+
+### Cargo (Rust ≥ 1.88)
+
+```bash
+cargo install --locked lynxpoint
+```
+
+### From Source
 
 ```bash
 git clone https://github.com/rustgenomics/lynxpoint.git
 cd lynxpoint
-git checkout dev
 cargo build --release --bin lynxpoint
 ./target/release/lynxpoint --help
 ```
 
-*(For the published `v0.1.x` `refine`-only release, use `cargo install --locked lynxpoint` or [GitHub Releases](https://github.com/rustgenomics/lynxpoint/releases).)*
+*(Note: The archived `v0.1.1` tag preserves the standalone `refine`-only release cited in the Lynxpoint manuscript.)*
 
 ---
 
