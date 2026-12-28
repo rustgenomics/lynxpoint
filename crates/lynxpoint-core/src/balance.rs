@@ -16,7 +16,7 @@ use crate::matrix::ChromMatrix;
 
 /// Rescale multiplicative weights `w_i` in place so the mean balanced cis marginal equals `1.0`
 /// (standard Cooler / ICE probability scale, preserving all `w_i / w_j` ratios and O/E identically).
-fn rescale_weights_to_unit_marginal(matrix: &ChromMatrix, weights: &mut [f64], ignore_diags: usize) {
+pub(crate) fn rescale_weights_to_unit_marginal(matrix: &ChromMatrix, weights: &mut [f64], ignore_diags: usize) {
     let n = matrix.n_bins.min(weights.len());
     let min_d = ignore_diags.max(1);
     let mut s = vec![0.0f64; n];
@@ -339,7 +339,7 @@ pub fn write_cooler_weights(
                 b.set_attr("mad_max", AttrValue::F64(rc.mad_max));
                 b.set_attr("min_nnz", AttrValue::I64(rc.min_nnz as i64));
                 b.set_attr("min_count", AttrValue::F64(rc.min_count));
-                b.set_attr("lynxpoint_method", AttrValue::String("robust".to_string()));
+                b.set_attr("lynxpoint_method", AttrValue::VarLenString("robust".to_string()));
                 b.set_attr("huber_delta", AttrValue::F64(rc.huber_delta));
                 b.set_attr("max_bias_fold", AttrValue::F64(rc.max_bias_fold));
                 b.set_attr("bias_ridge", AttrValue::F64(rc.bias_ridge));
@@ -355,7 +355,7 @@ pub fn write_cooler_weights(
                 b.set_attr("mad_max", AttrValue::F64(mad_max));
                 b.set_attr("min_nnz", AttrValue::I64(min_nnz as i64));
                 b.set_attr("min_count", AttrValue::F64(min_count));
-                b.set_attr("lynxpoint_method", AttrValue::String("ice".to_string()));
+                b.set_attr("lynxpoint_method", AttrValue::VarLenString("ice".to_string()));
             }
         }
     })?;
@@ -502,7 +502,10 @@ mod tests {
         assert_eq!(stored.len(), 60);
         let attrs = ds.attrs().expect("attrs");
         assert_eq!(attrs["ignore_diags"], AttrValue::I64(2));
-        assert_eq!(attrs["lynxpoint_method"], AttrValue::String("robust".to_string()));
+        assert_eq!(
+            attrs["lynxpoint_method"],
+            AttrValue::VarLenString("robust".to_string())
+        );
 
         // Even bins have higher true bias (1.5) -> lower Cooler weight w = 1/b than odd bins (0.7)
         let even_w = stored[20];

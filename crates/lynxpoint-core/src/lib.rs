@@ -6,6 +6,7 @@
 //! See [`refine::refine_loops_from_pairs`] and [`refine::RefineConfig`] for the primary entry point.
 
 pub mod balance;
+pub mod bin_cool;
 pub mod blacklist;
 pub mod expected;
 pub mod io;

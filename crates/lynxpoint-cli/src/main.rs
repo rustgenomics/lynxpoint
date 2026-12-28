@@ -14,6 +14,7 @@ use lynxpoint_core::balance::{
     BalancePreset, CoolerBalanceConfig, balance_cooler, cooler_has_weight_column,
     write_cooler_weights, write_weights_tsv,
 };
+use lynxpoint_core::bin_cool::{BinBalanceMode, BinCoolConfig, bin_pairs_to_cooler};
 use lynxpoint_core::blacklist::Blacklist;
 use lynxpoint_core::expected::{BalanceMode, IceConfig};
 use lynxpoint_core::io::CoolerUri;
@@ -26,6 +27,25 @@ use lynxpoint_core::refine::{
 enum CliBalanceNorm {
     Robust,
     Ice,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum CliBinBalance {
+    None,
+    Robust,
+    Ice,
+    Both,
+}
+
+impl From<CliBinBalance> for BinBalanceMode {
+    fn from(v: CliBinBalance) -> Self {
+        match v {
+            CliBinBalance::None => Self::None,
+            CliBinBalance::Robust => Self::Robust,
+            CliBinBalance::Ice => Self::Ice,
+            CliBinBalance::Both => Self::Both,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -91,6 +111,10 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Commands {
+    /// Bin 4DN `.pairs` / `.pairs.gz` / `.pairs.bgz` contacts into a Cooler v3 `.cool` or
+    /// multi-resolution `.mcool` HDF5 file in pure Rust, with optional single-pass balancing.
+    Bin(BinArgs),
+
     /// Compute Cooler-compatible cis balancing weights (`--norm robust` Huber-IRLS or `--norm ice`)
     /// directly in pure Rust and write `bins/<name>` in-place into `.cool`/`.mcool` (and/or TSV).
     Balance(BalanceArgs),
@@ -99,6 +123,89 @@ enum Commands {
     /// loops via protocol-adaptive MNase footprints, score functional extrusion polarity, and
     /// run four-strand / sub-bin dispersion artifact QC directly from `.pairs` / `.pairs.gz`.
     Refine(RefineArgs),
+}
+
+#[derive(Debug, Args)]
+struct BinArgs {
+    /// One or more input 4DN `.pairs` / `.pairs.gz` / `.pairs.bgz` files (summed if multiple)
+    #[arg(required = true)]
+    inputs: Vec<PathBuf>,
+
+    /// Output `.cool` or `.mcool` file path (multiple resolutions or `.mcool` extension emits MCOOL v2)
+    #[arg(short = 'o', long = "output")]
+    output: PathBuf,
+
+    /// Resolution(s) in bp (comma-separated, e.g. `-r 1000,5000,10000,25000`; default: 5000)
+    #[arg(short = 'r', long = "resolution", value_delimiter = ',', default_values_t = [5000])]
+    resolutions: Vec<u64>,
+
+    /// Optional two-column `.chrom.sizes` file (overrides/supplements `#chromsize:` headers)
+    #[arg(long = "chrom-sizes")]
+    chrom_sizes: Option<PathBuf>,
+
+    /// Chromosomes to include (comma-separated or repeated; default: all chromosomes)
+    #[arg(short = 'c', long = "chroms", value_delimiter = ',')]
+    chroms: Vec<String>,
+
+    /// Genome assembly label stored in Cooler metadata (default: parsed from `#genome_assembly:` or `"unknown"`)
+    #[arg(long = "assembly")]
+    assembly: Option<String>,
+
+    /// Exclude inter-chromosomal (trans) contacts
+    #[arg(long = "cis-only")]
+    cis_only: bool,
+
+    /// Optional maximum cis contact separation (bp) to store
+    #[arg(long = "max-dist")]
+    max_dist: Option<u64>,
+
+    /// Force `.mcool` container format even for a single resolution
+    #[arg(long = "mcool")]
+    mcool: bool,
+
+    /// Compute and embed balancing weight column(s) in the same pass (`none`, `robust`, `ice`, or `both`)
+    #[arg(long = "balance", value_enum, default_value_t = CliBinBalance::None)]
+    balance: CliBinBalance,
+
+    /// Parameter preset for embedded `--balance robust|both` (`diploid`, `cancer`, or `ecdna`)
+    #[arg(long = "preset", value_enum, default_value_t = CliBalancePreset::Diploid)]
+    preset: CliBalancePreset,
+
+    /// Optional BED/BED.gz blacklist masked before embedded balancing
+    #[arg(long = "blacklist")]
+    blacklist: Option<PathBuf>,
+
+    /// Number of near diagonals excluded from embedded balancing (default: 2)
+    #[arg(long = "ignore-diags", default_value_t = 2)]
+    ignore_diags: usize,
+
+    /// Maximum cis distance (bp) used during embedded balancing (`0` = full chromosome; default: 2 Mb / 10 Mb)
+    #[arg(long = "balance-max-dist")]
+    balance_max_dist: Option<u64>,
+
+    /// Maximum multiplicative bias fold-change for embedded robust balancing (overrides `--preset`)
+    #[arg(long = "max-bias-fold")]
+    max_bias_fold: Option<f64>,
+
+    /// Scale-invariant MAP L2 ridge prior strength on `ln(b_i)` for embedded robust balancing (overrides `--preset`)
+    #[arg(long = "bias-ridge")]
+    bias_ridge: Option<f64>,
+
+    /// Keep geometric-mean-1 raw-count scale for robust weights instead of Cooler's mean-marginal = 1.0 scale
+    #[arg(long = "raw-scale")]
+    raw_scale: bool,
+
+    /// Overwrite existing output file
+    #[arg(short = 'f', long = "force")]
+    force: bool,
+
+    /// Number of Rayon worker threads (default: all logical cores)
+    #[arg(short = 't', long = "threads")]
+    threads: Option<usize>,
+
+    /// Verbose progress logging
+    #[arg(short = 'v', long = "verbose")]
+    verbose: bool,
 }
 
 #[derive(Debug, Args)]
@@ -592,9 +699,104 @@ fn run_balance(args: &BalanceArgs) -> Result<()> {
     Ok(())
 }
 
+fn run_bin(args: &BinArgs) -> Result<()> {
+    let level = if args.verbose { "info" } else { "warn" };
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(level)),
+        )
+        .with_target(true)
+        .init();
+
+    if let Some(t) = args.threads {
+        if t == 0 {
+            bail!("--threads must be >= 1");
+        }
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(t)
+            .build_global()
+            .context("Failed to initialize Rayon thread pool")?;
+    }
+
+    if args.output.exists() && !args.force {
+        bail!(
+            "Output '{}' already exists (pass --force to overwrite)",
+            args.output.display()
+        );
+    }
+    if let Some(f) = args.max_bias_fold
+        && (!f.is_finite() || f < 1.0)
+    {
+        bail!("--max-bias-fold must be finite and >= 1.0");
+    }
+    if let Some(r) = args.bias_ridge
+        && (!r.is_finite() || r < 0.0)
+    {
+        bail!("--bias-ridge must be finite and >= 0.0");
+    }
+
+    let preset: BalancePreset = args.preset.into();
+    let mut robust_cfg = preset.robust_config();
+    robust_cfg.ignore_diags = args.ignore_diags;
+    if let Some(f) = args.max_bias_fold {
+        robust_cfg.max_bias_fold = f;
+    }
+    if let Some(r) = args.bias_ridge {
+        robust_cfg.bias_ridge = r;
+    }
+
+    let ice_cfg = IceConfig {
+        ignore_diags: args.ignore_diags,
+        ..IceConfig::default()
+    };
+
+    let blacklist = match args.blacklist {
+        Some(ref path) => Some(
+            Blacklist::from_bed(path)
+                .with_context(|| format!("Failed to load blacklist '{}'", path.display()))?,
+        ),
+        None => None,
+    };
+
+    let cfg = BinCoolConfig {
+        resolutions: args.resolutions.clone(),
+        chrom_sizes_path: args.chrom_sizes.clone(),
+        chroms: if args.chroms.is_empty() {
+            None
+        } else {
+            Some(args.chroms.clone())
+        },
+        assembly: args.assembly.clone(),
+        cis_only: args.cis_only,
+        max_dist_bp: args.max_dist,
+        force_mcool: args.mcool,
+        balance: args.balance.into(),
+        robust_cfg,
+        ice_cfg,
+        balance_max_dist_bp: args.balance_max_dist,
+        raw_scale: args.raw_scale,
+        ..BinCoolConfig::default()
+    };
+
+    let res = bin_pairs_to_cooler(&args.inputs, &args.output, &cfg, blacklist.as_ref())?;
+    info!(
+        output = %res.output_path.display(),
+        format = if res.is_mcool { "mcool" } else { "cool" },
+        n_chroms = res.n_chroms,
+        pairs_read = res.total_pairs_read,
+        pairs_binned = res.total_pairs_binned,
+        resolutions = res.resolutions.len(),
+        elapsed_secs = format_args!("{:.3}", res.elapsed_secs),
+        "Finished lynxpoint bin"
+    );
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
+        Commands::Bin(ref args) => run_bin(args),
         Commands::Balance(ref args) => run_balance(args),
         Commands::Refine(ref args) => run_refine(args),
     }
