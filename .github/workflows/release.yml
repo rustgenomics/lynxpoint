@@ -154,6 +154,7 @@ jobs:
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           generate_release_notes: true
+          make_latest: false
           files: |
             artifacts/*.tar.gz
             artifacts/SHA256SUMS.txt

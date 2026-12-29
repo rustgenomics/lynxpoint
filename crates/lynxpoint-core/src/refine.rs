@@ -61,14 +61,14 @@ pub const DEFAULT_CTCF_SCORE_THRESHOLD: f64 = 1.55;
 pub const DEFAULT_DIR_Z_THRESHOLD: f64 = 2.0;
 /// Depth-normalized strand-dipole gate midpoint (`z_norm = z_in / sqrt(lib_fl_med + 1)`)
 /// suppressing unstranded/weak-dipole CRE mimics (`TEAD4`/`SP1`/`H3K4me3`/`H3K27ac`) in `Intact` mode.
-const CTCF_DIPOLE_GATE_CENTER: f64 = 1.85;
+const CTCF_DIPOLE_GATE_CENTER: f64 = 1.55;
 /// Smoothness scale of the strand-dipole sigmoid gate on `z_norm` in `Intact` mode.
-const CTCF_DIPOLE_GATE_SCALE: f64 = 0.30;
+const CTCF_DIPOLE_GATE_SCALE: f64 = 0.25;
 /// Footprint FWHM narrowness gate midpoint (bp) separating sharp `±40 bp` CTCF barriers (`~200 bp`)
 /// from broad open-chromatin enhancers/promoters (`~270–400 bp`) in `Intact` mode.
-const CTCF_FWHM_GATE_CENTER_BP: f64 = 250.0;
+const CTCF_FWHM_GATE_CENTER_BP: f64 = 270.0;
 /// Smoothness scale (bp) of the FWHM narrowness gate in `Intact` mode.
-const CTCF_FWHM_GATE_SCALE_BP: f64 = 60.0;
+const CTCF_FWHM_GATE_SCALE_BP: f64 = 50.0;
 /// Minimum depth-normalized `p90(z_in) / sqrt(lib_fl_med + 1)` required to select `Intact` MNase
 /// mode under `--protocol auto` (separates DNase I tissues `1.1–1.6`, 4-cutter MboI `~1.85`,
 /// and acute CTCF-AID `~1.78` from WT MNase intact Hi-C `3.8–4.3`).
@@ -1941,7 +1941,7 @@ fn refine_single_anchor(
         let fwhm_arg = ((fwhm_bp as f64 - CTCF_FWHM_GATE_CENTER_BP) / CTCF_FWHM_GATE_SCALE_BP)
             .clamp(-40.0, 40.0);
         let fwhm_gate = 0.40 + 0.60 / (1.0 + fwhm_arg.exp());
-        0.70 * z_norm.asinh() + 0.75 * sh_core.clamp(0.0, 1.6) * dipole_gate * fwhm_gate
+        0.50 * z_norm.asinh() + 0.90 * sh_core.clamp(0.0, 1.6) * dipole_gate * fwhm_gate
     };
 
     // 6. Super-resolved functional extrusion polarity around `summit_bp` (always computed, incl. --restriction).
@@ -4355,7 +4355,7 @@ mod tests {
         //   10   : sharp strand-balanced NDR mimic (10x peak enrichment over flanking background,
         //          exact 50/50 +/- balance everywhere -> z_in == 0.0, z_n1 == 0.0).
         //          Without the strand-dipole gate, high sh_core + pr_wide would exceed 1.55;
-        //          with sig_zn(1.85, 0.30), both anchors stay strictly below 1.55 -> NON_STRUCTURAL!
+        //          with sig_zn(1.55, 0.25), both anchors stay strictly below 1.55 -> NON_STRUCTURAL!
         let mut btxt = String::from("chrom1\tstart1\tend1\tchrom2\tstart2\tend2\tlabel\n");
         for i in 0..11u64 {
             let base = 100_000 + i * 300_000;
