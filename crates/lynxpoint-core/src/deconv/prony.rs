@@ -49,13 +49,7 @@ impl PronyExpansion {
     ///
     /// Uses weighted ridge-stabilized least squares on log-spaced sample distances for
     /// relative accuracy `< 1e-5` in `< 0.1 ms`.
-    pub fn fit(
-        p0: &[f64],
-        dp1: &[f64],
-        w_near: usize,
-        w_max: usize,
-        n_rates: usize,
-    ) -> Self {
+    pub fn fit(p0: &[f64], dp1: &[f64], w_near: usize, w_max: usize, n_rates: usize) -> Self {
         assert!(w_max > w_near, "require w_max > w_near");
         assert!(p0.len() > w_max && dp1.len() > w_max);
         let span = w_max - w_near;

@@ -450,7 +450,9 @@ fn validate_args(args: &CallArgs) -> Result<(bool, Option<ReplicateMode>, usize)
     }
     if let Some(req_bp) = args.require_coarse_support {
         if !is_multi_res {
-            bail!("--require-coarse-support requires multiple resolutions (e.g. -r 1000,2000,5000)");
+            bail!(
+                "--require-coarse-support requires multiple resolutions (e.g. -r 1000,2000,5000)"
+            );
         }
         if req_bp == 0 {
             bail!("--require-coarse-support must be > 0");
@@ -833,9 +835,8 @@ fn call_pooled_cooler_res(
         let mut pooled = PooledChromMatrix::from_first(first_mat, min_rep_count);
 
         for (r_idx, reader) in readers.iter().enumerate().skip(1) {
-            let (mat, other_ignore_diags) = reader
-                .load_chrom_raw(chrom, &load_opts)
-                .with_context(|| {
+            let (mat, other_ignore_diags) =
+                reader.load_chrom_raw(chrom, &load_opts).with_context(|| {
                     format!(
                         "failed to load chromosome '{chrom}' from input {}",
                         r_idx + 1
@@ -999,8 +1000,9 @@ fn run_cooler(
     if !is_multi_input {
         let mut per_res_calls = Vec::with_capacity(plan.len());
         for (res, cfg) in &plan {
-            let reader = CoolerReader::open(&args.inputs[0], Some(*res))
-                .with_context(|| format!("failed to open Cooler '{}' at {res} bp", args.inputs[0]))?;
+            let reader = CoolerReader::open(&args.inputs[0], Some(*res)).with_context(|| {
+                format!("failed to open Cooler '{}' at {res} bp", args.inputs[0])
+            })?;
             let target_chroms =
                 resolve_and_validate_cooler_chroms(std::slice::from_ref(&reader), &args.chroms)?;
             let loops = call_single_cooler_res(
@@ -1030,8 +1032,9 @@ fn run_cooler(
                 let mut readers = Vec::with_capacity(args.inputs.len());
                 for inp in &args.inputs {
                     readers.push(
-                        CoolerReader::open(inp, req_res)
-                            .with_context(|| format!("failed to open Cooler '{inp}' at {res} bp"))?,
+                        CoolerReader::open(inp, req_res).with_context(|| {
+                            format!("failed to open Cooler '{inp}' at {res} bp")
+                        })?,
                     );
                 }
                 let target_chroms = resolve_and_validate_cooler_chroms(&readers, &args.chroms)?;
@@ -1059,7 +1062,8 @@ fn run_cooler(
         }
         ReplicateMode::Consensus => {
             let merge_cfg = build_multires_merge_config(args, &plan);
-            let mut per_rep_merged: Vec<Vec<MergedLoopCall>> = Vec::with_capacity(args.inputs.len());
+            let mut per_rep_merged: Vec<Vec<MergedLoopCall>> =
+                Vec::with_capacity(args.inputs.len());
 
             for (rep_idx, inp) in args.inputs.iter().enumerate() {
                 info!(
@@ -1396,10 +1400,14 @@ fn run_pairs(
 
 fn execute_deconvolve(args: &CallArgs) -> Result<usize> {
     if args.inputs.len() != 1 {
-        bail!("`--method deconvolve` currently expects a single input (.cool/.mcool or .pairs/.pairs.gz)");
+        bail!(
+            "`--method deconvolve` currently expects a single input (.cool/.mcool or .pairs/.pairs.gz)"
+        );
     }
     if args.resolution.len() > 1 {
-        bail!("`--method deconvolve` expects a single resolution (use `--method hiccups` for multi-resolution merging)");
+        bail!(
+            "`--method deconvolve` expects a single resolution (use `--method hiccups` for multi-resolution merging)"
+        );
     }
 
     let is_pairs = is_pairs_input(&args.inputs[0]);
@@ -1471,9 +1479,11 @@ fn execute_deconvolve(args: &CallArgs) -> Result<usize> {
 
     if is_pairs {
         let res_bp = req_res.expect("checked above");
-        let max_dist_bp = args
-            .max_dist
-            .unwrap_or(if res_bp <= 2_000 { 2_000_000 } else { 10_000_000 });
+        let max_dist_bp = args.max_dist.unwrap_or(if res_bp <= 2_000 {
+            2_000_000
+        } else {
+            10_000_000
+        });
         let max_dist_bins = (max_dist_bp / res_bp).max(20) as usize;
         let chrom_sizes = match &args.chrom_sizes {
             Some(p) => read_chrom_sizes(p)
@@ -1503,9 +1513,11 @@ fn execute_deconvolve(args: &CallArgs) -> Result<usize> {
         let reader = CoolerReader::open(&args.inputs[0], req_res)
             .with_context(|| format!("failed to open Cooler '{}'", args.inputs[0]))?;
         let res_bp = reader.resolution();
-        let max_dist_bp = args
-            .max_dist
-            .unwrap_or(if res_bp <= 2_000 { 2_000_000 } else { 10_000_000 });
+        let max_dist_bp = args.max_dist.unwrap_or(if res_bp <= 2_000 {
+            2_000_000
+        } else {
+            10_000_000
+        });
         let max_dist_bins = (max_dist_bp / res_bp).max(20) as usize;
         let target_chroms =
             resolve_and_validate_cooler_chroms(std::slice::from_ref(&reader), &args.chroms)?;

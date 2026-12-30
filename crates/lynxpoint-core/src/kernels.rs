@@ -25,9 +25,7 @@ use rayon::prelude::*;
 
 use crate::expected::ExpectedCurve;
 use crate::matrix::{BinMetadata, ChromMatrix};
-use crate::stats::{
-    FourKernelHistograms, lambda_chunk_upper, poisson_sf, try_lambda_chunk_index,
-};
+use crate::stats::{FourKernelHistograms, lambda_chunk_upper, poisson_sf, try_lambda_chunk_index};
 
 /// Number of candidate rows per parallel slab.
 const SLAB_ROWS: usize = 1024;
@@ -604,7 +602,13 @@ impl RollingDdSat {
     }
 
     /// Push row `r` of balanced valid contacts (strictly `ignore_diags <= c - r <= max_exp_dist`) into the ring.
-    fn push_row(&mut self, r: usize, matrix: &ChromMatrix, bins: &BinMetadata, max_exp_dist: usize) {
+    fn push_row(
+        &mut self,
+        r: usize,
+        matrix: &ChromMatrix,
+        bins: &BinMetadata,
+        max_exp_dist: usize,
+    ) {
         self.row_vals.fill(0.0);
         let c_min = self.c_min;
         let c_max_excl = c_min + self.width;
@@ -1029,14 +1033,8 @@ mod tests {
                 }
             }
         }
-        let matrix = ChromMatrix::from_triplets(
-            "chrT".into(),
-            (n * 1000) as u64,
-            1000,
-            n,
-            max_d,
-            triplets,
-        );
+        let matrix =
+            ChromMatrix::from_triplets("chrT".into(), (n * 1000) as u64, 1000, n, max_d, triplets);
         let mut raw_w = vec![0.05; n];
         for &g in &[0, 1, 15, 16, 63, 64, 65, 100, 127, 128, 158, 159] {
             raw_w[g] = if g % 2 == 0 { f64::NAN } else { 0.0 };
@@ -1069,7 +1067,11 @@ mod tests {
                     cand.i as usize,
                     cand.j as usize,
                 );
-                assert_eq!(cand.nnans, ref_nnans, "nnans mismatch at ({},{})", cand.i, cand.j);
+                assert_eq!(
+                    cand.nnans, ref_nnans,
+                    "nnans mismatch at ({},{})",
+                    cand.i, cand.j
+                );
                 for k in 0..4 {
                     let tol_bs = 1e-12_f64.max(ref_bs[k].abs() * 1e-12);
                     let tol_be = 1e-12_f64.max(ref_be[k].abs() * 1e-12);
@@ -1110,14 +1112,8 @@ mod tests {
                 }
             }
         }
-        let matrix = ChromMatrix::from_triplets(
-            "chrS".into(),
-            (n * 1000) as u64,
-            1000,
-            n,
-            max_d,
-            triplets,
-        );
+        let matrix =
+            ChromMatrix::from_triplets("chrS".into(), (n * 1000) as u64, 1000, n, max_d, triplets);
         let mut raw_w = vec![0.1; n];
         raw_w[SLAB_ROWS - 1] = f64::NAN;
         raw_w[SLAB_ROWS + 3] = 0.0;
@@ -1358,11 +1354,7 @@ mod tests {
                 max_dist_bins: max_eval,
             },
         );
-        assert!(
-            cands_trunc
-                .iter()
-                .any(|c| (c.j - c.i) as usize == max_eval)
-        );
+        assert!(cands_trunc.iter().any(|c| (c.j - c.i) as usize == max_eval));
         for cand in &cands_trunc {
             let (ref_bs, ref_be, ref_nnans) = brute_force_kernels(
                 &matrix,
@@ -1449,7 +1441,8 @@ mod tests {
                 triplets.push((i, j, 10.0));
             }
         }
-        let matrix = ChromMatrix::from_triplets("chrInf".into(), 400_000, 10_000, n, max_d, triplets);
+        let matrix =
+            ChromMatrix::from_triplets("chrInf".into(), 400_000, 10_000, n, max_d, triplets);
         // Bin 10 and bin 20 have tiny sub-scale weights so `inv_weights[10] * inv_weights[20]` overflows to `+inf`,
         // while all other bins have normal weights `1.0`.
         let mut raw_w = vec![1.0f64; n];

@@ -578,14 +578,8 @@ mod tests {
             }
         }
 
-        let matrix = ChromMatrix::from_triplets(
-            "chr1".into(),
-            (n as u64) * res,
-            res,
-            n,
-            max_d,
-            triplets,
-        );
+        let matrix =
+            ChromMatrix::from_triplets("chr1".into(), (n as u64) * res, res, n, max_d, triplets);
         let bins = BinMetadata::from_weights(vec![0.02; n], false, 2);
         let data = ChromData { matrix, bins };
         let cfg = HiccupsConfig {
@@ -606,10 +600,16 @@ mod tests {
             },
         };
 
-        let pool1 = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+        let pool1 = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap();
         let res1 = pool1.install(|| call_loops_chrom(&data, &cfg));
 
-        let pool4 = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
+        let pool4 = rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .build()
+            .unwrap();
         let res4 = pool4.install(|| call_loops_chrom(&data, &cfg));
 
         assert_eq!(
@@ -659,14 +659,8 @@ mod tests {
                     triplets.push((i, j, cnt));
                 }
             }
-            let matrix = ChromMatrix::from_triplets(
-                name.into(),
-                (n as u64) * res,
-                res,
-                n,
-                load_d,
-                triplets,
-            );
+            let matrix =
+                ChromMatrix::from_triplets(name.into(), (n as u64) * res, res, n, load_d, triplets);
             let bins = BinMetadata::from_weights(vec![0.02; n], false, 2);
             ChromData { matrix, bins }
         };
@@ -688,14 +682,20 @@ mod tests {
         assert_eq!(cfg.required_load_dist_bins(res), max_eval + 2 * spec.w);
 
         // Run genome-wide caller with 1 thread and 4 threads.
-        let pool1 = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+        let pool1 = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap();
         let gw1 = pool1.install(|| {
             let mut caller = GenomeLoopCaller::new(cfg.clone());
             caller.add_chrom(&chr1);
             caller.add_chrom(&chr2);
             caller.finalize()
         });
-        let pool4 = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
+        let pool4 = rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .build()
+            .unwrap();
         let gw4 = pool4.install(|| {
             let mut caller = GenomeLoopCaller::new(cfg.clone());
             caller.add_chrom(&chr1);

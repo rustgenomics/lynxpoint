@@ -1433,7 +1433,11 @@ fn barrier_proximal_step(
 
 /// Optimize 1D/3D insulation split `eta in [0.1, 0.95]` via grid search on Exact NB Zone log-likelihood.
 fn refine_eta(mat: &BandMatrix, mask: &BinMask, m: &mut Model1D) {
-    let has_barriers = m.tau_left.iter().zip(&m.tau_right).any(|(&l, &r)| l + r > 0.0);
+    let has_barriers = m
+        .tau_left
+        .iter()
+        .zip(&m.tau_right)
+        .any(|(&l, &r)| l + r > 0.0);
     if !has_barriers {
         return;
     }
@@ -1925,10 +1929,8 @@ fn fit_directional_stripes(
                 let df = d as f64;
                 let dt_bar = m.prefix_tr[j] - m.prefix_tr[i];
                 let bg_no_v = vj * m.bg_rate(i, j);
-                let basis_no_v = vj
-                    * (-dt_bar).exp()
-                    * df.powf(-m.beta_st)
-                    * (-df / m.lambda_bins).exp();
+                let basis_no_v =
+                    vj * (-dt_bar).exp() * df.powf(-m.beta_st) * (-df / m.lambda_bins).exp();
                 if basis_no_v > 1e-18 {
                     rows_r.push((y, bg_no_v, basis_no_v, m.phi_at(d)));
                     if d <= w_cont && dt_bar <= 1.5 {
@@ -1995,10 +1997,8 @@ fn fit_directional_stripes(
                 let df = d as f64;
                 let dt_bar = m.prefix_tl[j] - m.prefix_tl[i];
                 let bg_no_v = vi * m.bg_rate(i, j);
-                let basis_no_v = vi
-                    * (-dt_bar).exp()
-                    * df.powf(-m.beta_st)
-                    * (-df / m.lambda_bins).exp();
+                let basis_no_v =
+                    vi * (-dt_bar).exp() * df.powf(-m.beta_st) * (-df / m.lambda_bins).exp();
                 if basis_no_v > 1e-18 {
                     rows_l.push((y, bg_no_v, basis_no_v, m.phi_at(d)));
                     if d <= w_cont && dt_bar <= 1.5 {
@@ -2204,8 +2204,18 @@ fn estimate_lambda_from_stripes(mat: &BandMatrix, mask: &BinMask, m: &mut Model1
     }
 
     let lam_candidates_bp = [
-        30_000.0, 45_000.0, 65_000.0, 90_000.0, 125_000.0, 175_000.0, 250_000.0, 350_000.0,
-        500_000.0, 750_000.0, 1_100_000.0, 1_500_000.0,
+        30_000.0,
+        45_000.0,
+        65_000.0,
+        90_000.0,
+        125_000.0,
+        175_000.0,
+        250_000.0,
+        350_000.0,
+        500_000.0,
+        750_000.0,
+        1_100_000.0,
+        1_500_000.0,
     ];
     let max_lam_bp = (3.0 * (max_d as f64) * res).max(250_000.0);
     let old_lam = m.lambda_bins;
@@ -2795,7 +2805,11 @@ mod tests {
             for j in (i + 1)..=(i + max_d).min(n - 1) {
                 let d = (j - i) as f64;
                 let p0 = 250.0 * d.powf(-1.05);
-                let b_ext = if i < 40 && j >= 40 { (-1.8f64).exp() } else { 1.0 };
+                let b_ext = if i < 40 && j >= 40 {
+                    (-1.8f64).exp()
+                } else {
+                    1.0
+                };
                 let b_bg = 0.15 + 0.85 * b_ext;
                 let stripe = if i == 40 && j >= 42 {
                     160.0 * d.powf(-0.25) * (-d / 50.0).exp()
@@ -2812,7 +2826,14 @@ mod tests {
             }
         }
 
-        let mat = BandMatrix::from_triplets("chrSim".into(), (n as u64) * 5_000, 5_000, n, max_d, &triplets);
+        let mat = BandMatrix::from_triplets(
+            "chrSim".into(),
+            (n as u64) * 5_000,
+            5_000,
+            n,
+            max_d,
+            &triplets,
+        );
         let mask = BinMask::from_valid(vec![true; n], 5_000);
         let bundle = ChromBundle {
             matrix: mat,
@@ -2881,7 +2902,14 @@ mod tests {
                 }
             }
         }
-        let mat = BandMatrix::from_triplets("chrEP".into(), (n as u64) * 1_000, 1_000, n, max_d, &triplets);
+        let mat = BandMatrix::from_triplets(
+            "chrEP".into(),
+            (n as u64) * 1_000,
+            1_000,
+            n,
+            max_d,
+            &triplets,
+        );
         let mask = BinMask::from_valid(vec![true; n], 1_000);
         let bundle = ChromBundle {
             matrix: mat,
@@ -2958,7 +2986,14 @@ mod tests {
                 }
             }
         }
-        let mat = BandMatrix::from_triplets("chrDom".into(), (n as u64) * 1_000, 1_000, n, max_d, &triplets);
+        let mat = BandMatrix::from_triplets(
+            "chrDom".into(),
+            (n as u64) * 1_000,
+            1_000,
+            n,
+            max_d,
+            &triplets,
+        );
         let mask = BinMask::from_valid(vec![true; n], 1_000);
         let bundle = ChromBundle {
             matrix: mat,
@@ -2984,7 +3019,11 @@ mod tests {
             for j in (i + 1)..=(i + max_d).min(n - 1) {
                 let d = (j - i) as f64;
                 let p0 = 120.0 * d.powf(-1.05);
-                let b_ext = if i < 100 && j >= 100 { (-1.6f64).exp() } else { 1.0 };
+                let b_ext = if i < 100 && j >= 100 {
+                    (-1.6f64).exp()
+                } else {
+                    1.0
+                };
                 let b_bg = 0.15 + 0.85 * b_ext;
                 let stripe = if i == 100 && j >= 103 {
                     35.0 * d.powf(-0.20) * (-d / 120.0).exp()
@@ -2997,7 +3036,14 @@ mod tests {
                 }
             }
         }
-        let mat = BandMatrix::from_triplets("chrMG".into(), (n as u64) * 1_000, 1_000, n, max_d, &triplets);
+        let mat = BandMatrix::from_triplets(
+            "chrMG".into(),
+            (n as u64) * 1_000,
+            1_000,
+            n,
+            max_d,
+            &triplets,
+        );
         let mask = BinMask::from_valid(vec![true; n], 1_000);
         let bundle = ChromBundle {
             matrix: mat,
@@ -3046,7 +3092,10 @@ mod tests {
         }
         let (g_real, _) = fit_stripe_1d_profile(&stripe_rows, 60, 1.0, 0.9, 60.0, 65.0, 4.0, 1, 0);
         let (g_null, _) = fit_stripe_1d_profile(&null_rows, 60, 1.0, 1.0, 65.0, 65.0, 4.0, 1, 0);
-        assert!(g_real > 0.0, "continuous 5 kb stripe should survive continuity gate, got {g_real}");
+        assert!(
+            g_real > 0.0,
+            "continuous 5 kb stripe should survive continuity gate, got {g_real}"
+        );
         assert_eq!(g_null, 0.0, "5 kb null must be rejected, got {g_null}");
     }
 
@@ -3082,7 +3131,8 @@ mod tests {
                 }
             }
         }
-        let mat200 = BandMatrix::from_triplets("chrSmallMaxD".into(), 200_000, 1_000, 200, 25, &trips2);
+        let mat200 =
+            BandMatrix::from_triplets("chrSmallMaxD".into(), 200_000, 1_000, 200, 25, &trips2);
         let bundle200 = ChromBundle {
             mask: BinMask {
                 valid: vec![true; 200],

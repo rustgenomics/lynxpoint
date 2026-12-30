@@ -16,7 +16,11 @@ use crate::matrix::ChromMatrix;
 
 /// Rescale multiplicative weights `w_i` in place so the mean balanced cis marginal equals `1.0`
 /// (standard Cooler / ICE probability scale, preserving all `w_i / w_j` ratios and O/E identically).
-pub(crate) fn rescale_weights_to_unit_marginal(matrix: &ChromMatrix, weights: &mut [f64], ignore_diags: usize) {
+pub(crate) fn rescale_weights_to_unit_marginal(
+    matrix: &ChromMatrix,
+    weights: &mut [f64],
+    ignore_diags: usize,
+) {
     let n = matrix.n_bins.min(weights.len());
     let min_d = ignore_diags.max(1);
     let mut s = vec![0.0f64; n];
@@ -207,7 +211,9 @@ pub fn balance_cooler(
         }
     }
 
-    let max_dist_bp_opt = cfg.max_dist_bp.or_else(|| Some(default_balance_max_dist_bp(res)));
+    let max_dist_bp_opt = cfg
+        .max_dist_bp
+        .or_else(|| Some(default_balance_max_dist_bp(res)));
 
     let mut n_chroms_balanced = 0usize;
     for ch in &chroms {
@@ -237,9 +243,8 @@ pub fn balance_cooler(
 
         let t_ch = Instant::now();
         let (matrix, _existing_ignore_diags) = reader.load_chrom_raw(&ch.name, &load_opts)?;
-        let bl_mask = blacklist.map(|bl| {
-            bl.mask_for_chrom(&matrix.chrom, matrix.n_bins, res, matrix.chrom_len_bp)
-        });
+        let bl_mask = blacklist
+            .map(|bl| bl.mask_for_chrom(&matrix.chrom, matrix.n_bins, res, matrix.chrom_len_bp));
         let mut meta = balance_matrix(&matrix, cfg.mode, bl_mask.as_deref());
         // Rescale robust weights to Cooler's standard mean-balanced-marginal = 1.0 probability scale
         // (preserving all w_i / w_j ratios and O/E identically, matching `cooler balance` / ICE).
@@ -339,7 +344,10 @@ pub fn write_cooler_weights(
                 b.set_attr("mad_max", AttrValue::F64(rc.mad_max));
                 b.set_attr("min_nnz", AttrValue::I64(rc.min_nnz as i64));
                 b.set_attr("min_count", AttrValue::F64(rc.min_count));
-                b.set_attr("lynxpoint_method", AttrValue::VarLenString("robust".to_string()));
+                b.set_attr(
+                    "lynxpoint_method",
+                    AttrValue::VarLenString("robust".to_string()),
+                );
                 b.set_attr("huber_delta", AttrValue::F64(rc.huber_delta));
                 b.set_attr("max_bias_fold", AttrValue::F64(rc.max_bias_fold));
                 b.set_attr("bias_ridge", AttrValue::F64(rc.bias_ridge));
@@ -355,7 +363,10 @@ pub fn write_cooler_weights(
                 b.set_attr("mad_max", AttrValue::F64(mad_max));
                 b.set_attr("min_nnz", AttrValue::I64(min_nnz as i64));
                 b.set_attr("min_count", AttrValue::F64(min_count));
-                b.set_attr("lynxpoint_method", AttrValue::VarLenString("ice".to_string()));
+                b.set_attr(
+                    "lynxpoint_method",
+                    AttrValue::VarLenString("ice".to_string()),
+                );
             }
         }
     })?;
@@ -418,7 +429,9 @@ mod tests {
         }
         bin1_off[n_bins] = b1.len() as i64;
 
-        let starts: Vec<i64> = (0..n_bins).map(|i| (i as i64) * (resolution as i64)).collect();
+        let starts: Vec<i64> = (0..n_bins)
+            .map(|i| (i as i64) * (resolution as i64))
+            .collect();
         let ends: Vec<i64> = (0..n_bins)
             .map(|i| (((i + 1) as u64) * resolution).min(chrom_len) as i64)
             .collect();
@@ -511,6 +524,9 @@ mod tests {
         let even_w = stored[20];
         let odd_w = stored[21];
         assert!(even_w.is_finite() && odd_w.is_finite());
-        assert!(odd_w > even_w * 1.5, "expected odd_w ({odd_w}) > 1.5 * even_w ({even_w})");
+        assert!(
+            odd_w > even_w * 1.5,
+            "expected odd_w ({odd_w}) > 1.5 * even_w ({even_w})"
+        );
     }
 }

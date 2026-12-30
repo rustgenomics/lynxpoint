@@ -508,7 +508,12 @@ impl CoarseCisMatrix {
     }
 
     /// Prolongate coarse compartment scores to fine bins of resolution `fine_res`.
-    pub fn prolongate_to_fine(coarse: &[f64], coarse_bp: u64, fine_res: u64, fine_n: usize) -> Vec<f64> {
+    pub fn prolongate_to_fine(
+        coarse: &[f64],
+        coarse_bp: u64,
+        fine_res: u64,
+        fine_n: usize,
+    ) -> Vec<f64> {
         let mut out = vec![0.0f64; fine_n];
         if coarse.is_empty() || coarse_bp == 0 {
             return out;
@@ -544,7 +549,13 @@ mod tests {
     fn coarse_eigenvector_recovers_ab_blocks() {
         // 60 bins at 200 kb = 12 Mb chromosome with alternating A/B blocks of 15 bins.
         let mut cm = CoarseCisMatrix::zeros(12_000_000, 200_000);
-        let state = |i: usize| if (i / 15).is_multiple_of(2) { 1.0f64 } else { -1.0f64 };
+        let state = |i: usize| {
+            if (i / 15).is_multiple_of(2) {
+                1.0f64
+            } else {
+                -1.0f64
+            }
+        };
         for i in 0..60 {
             for j in (i + 1)..60 {
                 let d = (j - i) as f64;

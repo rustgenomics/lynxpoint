@@ -29,7 +29,11 @@ impl BinMetadata {
     ///
     /// If `divisive_weights` is true (e.g. legacy KR vectors stored as divisors),
     /// weights are inverted into multiplicative Cooler convention (`balanced = raw * w_i * w_j`).
-    pub fn from_weights(raw_weights: Vec<f64>, divisive_weights: bool, ignore_diags: usize) -> Self {
+    pub fn from_weights(
+        raw_weights: Vec<f64>,
+        divisive_weights: bool,
+        ignore_diags: usize,
+    ) -> Self {
         let n = raw_weights.len();
         let mut weights = Vec::with_capacity(n);
         let mut inv_weights = Vec::with_capacity(n);
@@ -421,10 +425,7 @@ impl PooledChromMatrix {
                         col_idx.push(ca);
                         counts.push(a_vals[ia]);
                         if track_sup {
-                            let s = self
-                                .rep_support
-                                .as_ref()
-                                .map_or(0, |v| v[a_start + ia]);
+                            let s = self.rep_support.as_ref().map_or(0, |v| v[a_start + ia]);
                             new_sup.push(s);
                         }
                         ia += 1;
@@ -441,10 +442,7 @@ impl PooledChromMatrix {
                         col_idx.push(ca);
                         counts.push(a_vals[ia] + b_vals[ib]);
                         if track_sup {
-                            let sa = self
-                                .rep_support
-                                .as_ref()
-                                .map_or(0, |v| v[a_start + ia]);
+                            let sa = self.rep_support.as_ref().map_or(0, |v| v[a_start + ia]);
                             let sb = u16::from(b_vals[ib] >= thresh);
                             new_sup.push(sa.saturating_add(sb));
                         }
@@ -457,10 +455,7 @@ impl PooledChromMatrix {
                 col_idx.push(a_cols[ia]);
                 counts.push(a_vals[ia]);
                 if track_sup {
-                    let s = self
-                        .rep_support
-                        .as_ref()
-                        .map_or(0, |v| v[a_start + ia]);
+                    let s = self.rep_support.as_ref().map_or(0, |v| v[a_start + ia]);
                     new_sup.push(s);
                 }
                 ia += 1;

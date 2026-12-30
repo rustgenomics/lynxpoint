@@ -24,9 +24,7 @@ impl Blacklist {
     ///
     /// Intervals with `end <= start` are ignored; overlapping or adjacent intervals on the
     /// same chromosome are sorted and merged.
-    pub fn from_intervals(
-        iter: impl IntoIterator<Item = (String, u64, u64)>,
-    ) -> Self {
+    pub fn from_intervals(iter: impl IntoIterator<Item = (String, u64, u64)>) -> Self {
         let mut by_chrom: HashMap<String, Vec<(u64, u64)>> = HashMap::new();
         for (chrom, start, end) in iter {
             if end > start {
@@ -58,10 +56,7 @@ impl Blacklist {
 
         let file = File::open(path)?;
         let reader: Box<dyn BufRead> = if is_gz {
-            Box::new(BufReader::with_capacity(
-                1 << 16,
-                MultiGzDecoder::new(file),
-            ))
+            Box::new(BufReader::with_capacity(1 << 16, MultiGzDecoder::new(file)))
         } else {
             Box::new(BufReader::with_capacity(1 << 16, file))
         };
@@ -209,15 +204,17 @@ mod tests {
     #[test]
     fn half_open_bin_overlap_is_exact() {
         let bl = Blacklist::from_intervals(vec![
-            ("chr1".into(), 0, 1000),      // exactly bin 0
-            ("chr1".into(), 2999, 3001),   // straddles bins 2 and 3
-            ("chr1".into(), 5000, 5000),   // empty -> ignored
-            ("chr1".into(), 9500, 12000),  // overlaps last bin (bin 9) only
+            ("chr1".into(), 0, 1000),     // exactly bin 0
+            ("chr1".into(), 2999, 3001),  // straddles bins 2 and 3
+            ("chr1".into(), 5000, 5000),  // empty -> ignored
+            ("chr1".into(), 9500, 12000), // overlaps last bin (bin 9) only
         ]);
         let mask = bl.mask_for_chrom("chr1", 10, 1000, 10_000);
         assert_eq!(
             mask,
-            vec![true, false, true, true, false, false, false, false, false, true]
+            vec![
+                true, false, true, true, false, false, false, false, false, true
+            ]
         );
         // Unlisted chromosome gets all false
         assert_eq!(bl.mask_for_chrom("chr2", 4, 1000, 4000), vec![false; 4]);

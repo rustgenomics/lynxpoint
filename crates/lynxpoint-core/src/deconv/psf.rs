@@ -76,7 +76,8 @@ pub fn rouse_bridge_raw(
         0.0
     };
     let sig_free = s_ij + cfg.lp_bp;
-    let sig_loop = (s_ij + cfg.lp_bp - (overlap * overlap) / (s_ab + cfg.ell0_bp)).max(0.25 * cfg.lp_bp);
+    let sig_loop =
+        (s_ij + cfg.lp_bp - (overlap * overlap) / (s_ab + cfg.ell0_bp)).max(0.25 * cfg.lp_bp);
     let excess = sig_loop.powf(-alpha_psf) - sig_free.powf(-alpha_psf);
     excess.max(0.0)
 }
@@ -400,7 +401,11 @@ pub fn nb_weighted_sum_saddlepoint_sf(
                 } else {
                     hi = t;
                 }
-                let newton = if k2 > 1e-30 { t - diff / k2 } else { 0.5 * (lo + hi) };
+                let newton = if k2 > 1e-30 {
+                    t - diff / k2
+                } else {
+                    0.5 * (lo + hi)
+                };
                 if newton > lo && newton < hi {
                     t = newton;
                 } else {
@@ -542,7 +547,10 @@ mod tests {
             .find(|e| e.i == 50 && e.j == 150)
             .map(|e| e.psi)
             .expect("summit must be in PSF support");
-        assert!((summit_psi - 1.0).abs() < 1e-12, "summit psi must be 1.0, got {summit_psi}");
+        assert!(
+            (summit_psi - 1.0).abs() < 1e-12,
+            "summit psi must be 1.0, got {summit_psi}"
+        );
         assert!(supp.iter().all(|e| e.psi <= 1.0 + 1e-12 && e.psi > 0.0));
     }
 
@@ -556,7 +564,8 @@ mod tests {
         for &res in &[1_000u64, 2_000, 5_000, 10_000] {
             let max_d = 20usize;
             let n = 30usize;
-            let mat = BandMatrix::from_triplets("chrT".into(), (n as u64) * res, res, n, max_d, &[]);
+            let mat =
+                BandMatrix::from_triplets("chrT".into(), (n as u64) * res, res, n, max_d, &[]);
             let mask = BinMask::from_valid(vec![true; n], res);
             let bundle = ChromBundle {
                 matrix: mat,

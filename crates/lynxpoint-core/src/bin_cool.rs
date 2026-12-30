@@ -20,7 +20,9 @@ use flate2::read::MultiGzDecoder;
 use rayon::prelude::*;
 use tracing::info;
 
-use crate::balance::{BalancePreset, default_balance_max_dist_bp, rescale_weights_to_unit_marginal};
+use crate::balance::{
+    BalancePreset, default_balance_max_dist_bp, rescale_weights_to_unit_marginal,
+};
 use crate::blacklist::Blacklist;
 use crate::expected::{BalanceMode, IceConfig, RobustConfig, balance_matrix};
 use crate::io::{IoError, read_chrom_sizes};
@@ -596,7 +598,10 @@ fn populate_cooler_group<S: Hdf5GroupSink>(
     let nnz = pixels.nnz();
 
     // Standard Cooler v3 group attributes (variable-length UTF-8 strings so h5py/cooler decode as str)
-    sink.sink_set_attr("format", AttrValue::VarLenString("HDF5::Cooler".to_string()));
+    sink.sink_set_attr(
+        "format",
+        AttrValue::VarLenString("HDF5::Cooler".to_string()),
+    );
     sink.sink_set_attr("format-version", AttrValue::I64(3));
     sink.sink_set_attr(
         "format-url",
@@ -794,7 +799,9 @@ pub fn bin_pairs_to_cooler(
     use hdf5_pure::{AttrValue, FileBuilder};
 
     if inputs.is_empty() {
-        return Err(IoError::Malformed("At least one .pairs input is required".into()));
+        return Err(IoError::Malformed(
+            "At least one .pairs input is required".into(),
+        ));
     }
     if cfg.resolutions.is_empty() || cfg.resolutions.contains(&0) {
         return Err(IoError::InvalidCoolerUri(
@@ -841,7 +848,10 @@ pub fn bin_pairs_to_cooler(
         }
     }
 
-    let grids: Vec<ResGrid> = resolutions.iter().map(|&r| ResGrid::new(&chroms, r)).collect();
+    let grids: Vec<ResGrid> = resolutions
+        .iter()
+        .map(|&r| ResGrid::new(&chroms, r))
+        .collect();
     let mut accumulators: Vec<PixelAccumulator> = direct_res_indices
         .iter()
         .map(|_| PixelAccumulator::new(4_000_000))
@@ -1013,13 +1023,7 @@ pub fn bin_pairs_to_cooler(
                 rob_valid,
                 ice_w,
                 ice_valid,
-            } = compute_optional_weights(
-                &chroms,
-                grid,
-                pix,
-                cfg,
-                blacklist,
-            );
+            } = compute_optional_weights(&chroms, grid, pix, cfg, blacklist);
 
             let mut w_specs: Vec<WeightColumnSpec<'_>> = Vec::new();
             if let Some(ref w) = rob_w {

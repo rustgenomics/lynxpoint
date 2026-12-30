@@ -303,7 +303,9 @@ pub fn deconvolve_chrom_with_insulation(
     //    user-tunable PSF width `--lp-bp` so changing `lp_bp` never alters BH multiplicity.
     const M_EFF_CELL_BP: f64 = 2_000.0;
     let d_min_cell = ((M_EFF_CELL_BP / (res.max(1) as f64)).round() as usize).max(1);
-    let omp_sep = ((2.0 * cfg.psf.lp_bp) / (res.max(1) as f64)).round().max(2.0) as usize;
+    let omp_sep = ((2.0 * cfg.psf.lp_bp) / (res.max(1) as f64))
+        .round()
+        .max(2.0) as usize;
     let (seeds, m_eff) = scan_psf_candidates(
         mat,
         mask,
@@ -348,7 +350,8 @@ pub fn deconvolve_chrom_with_insulation(
     let per_comp: Vec<CompOmpOutput> = components
         .into_par_iter()
         .map(|comp_indices| {
-            let comp_seeds: Vec<SeedCandidate> = comp_indices.iter().map(|&idx| seeds[idx]).collect();
+            let comp_seeds: Vec<SeedCandidate> =
+                comp_indices.iter().map(|&idx| seeds[idx]).collect();
             solve_component_omp(
                 mat,
                 mask,
@@ -505,7 +508,8 @@ pub fn deconvolve_chrom_with_insulation(
                 } else {
                     let mut psf_t = cfg.psf;
                     psf_t.lp_bp = call.lp_bp;
-                    let supp = build_psf_support(call.bin1 as usize, call.bin2 as usize, model, &psf_t);
+                    let supp =
+                        build_psf_support(call.bin1 as usize, call.bin2 as usize, model, &psf_t);
                     for e in supp {
                         add_pix(
                             e.i as usize,
@@ -632,7 +636,11 @@ pub fn deconvolve_chrom_with_insulation(
                         }
                     }
                     let mu_bg = model.mu_bg_stripe(ri, rj);
-                    let vv_safe = if is_summit { (vi * vj).max(0.05) } else { vi * vj };
+                    let vv_safe = if is_summit {
+                        (vi * vj).max(0.05)
+                    } else {
+                        vi * vj
+                    };
                     i_able_signed += pix_w * (y_val - mu_bg - other_mu) / vv_safe;
                 }
             }
@@ -816,7 +824,12 @@ fn detect_sv_blocks(
 
         let reason = if fold >= 15.0 && obs >= 400.0 && n_hot_neighbors >= 3 {
             Some("sustained_block_jump")
-        } else if fold >= 6.0 && obs >= 300.0 && ll_fold < 1.5 && ur_fold >= 6.0 && n_hot_neighbors >= 3 {
+        } else if fold >= 6.0
+            && obs >= 300.0
+            && ll_fold < 1.5
+            && ur_fold >= 6.0
+            && n_hot_neighbors >= 3
+        {
             Some("non_tad_quadrant_step")
         } else {
             None
@@ -1578,9 +1591,7 @@ fn solve_component_omp(
                     continue;
                 }
                 if active.iter().enumerate().any(|(k, other)| {
-                    k != t_idx
-                        && other.a.abs_diff(na) < omp_sep
-                        && other.b.abs_diff(nb) < omp_sep
+                    k != t_idx && other.a.abs_diff(na) < omp_sep && other.b.abs_diff(nb) < omp_sep
                 }) {
                     continue;
                 }
@@ -1672,7 +1683,11 @@ fn solve_component_omp(
                     &u.tether_mu,
                 );
                 let s_bp_s = ((sb - sa) as f64) * (mat.resolution as f64);
-                let req = base_ll + tau_scales[s_idx].at_bp(s_bp_s).max(tau_spatial.at_bp(s_bp_s)).max(1.0);
+                let req = base_ll
+                    + tau_scales[s_idx]
+                        .at_bp(s_bp_s)
+                        .max(tau_spatial.at_bp(s_bp_s))
+                        .max(1.0);
                 if ll_s > req && ll_s > scale_best_ll && f_s > 0.0 {
                     scale_best_ll = ll_s;
                     scale_best_f = f_s;
@@ -1799,8 +1814,9 @@ fn solve_component_omp(
             {
                 let halo_mu_full = halo_mu_null + halo_mu_expected;
                 let avg_phi = halo_phi_w / (halo_mu_null + halo_mu_tether).max(1e-12);
-                let halo_var_exp = halo_var_full
-                    .max(halo_mu_full * (1.0 + avg_phi * (halo_mu_full / t.supp.len().max(2) as f64)));
+                let halo_var_exp = halo_var_full.max(
+                    halo_mu_full * (1.0 + avg_phi * (halo_mu_full / t.supp.len().max(2) as f64)),
+                );
                 let z_deficit = (halo_mu_full - halo_obs) / halo_var_exp.max(1e-12).sqrt();
                 let p_zero_nb = if halo_obs <= 0.5 {
                     if avg_phi > 1e-12 {
@@ -2150,7 +2166,11 @@ fn solve_component_omp(
             let mu_f = (u.mu0[pid] + u.tether_mu[pid]).max(1e-12);
             ll_full_total += nb_loglik_kernel(u.y[pid], mu_f, u.phi[pid]);
         }
-        for (&pid, e) in active_final[idx].pix_idx.iter().zip(active_final[idx].supp.iter()) {
+        for (&pid, e) in active_final[idx]
+            .pix_idx
+            .iter()
+            .zip(active_final[idx].supp.iter())
+        {
             let y = u.y[pid];
             let phi = u.phi[pid];
             let mu_f = (u.mu0[pid] + u.tether_mu[pid]).max(1e-12);
@@ -2171,7 +2191,11 @@ fn solve_component_omp(
         // overlapping neighbors `nb_ids` to the same convergence tolerance as H1 (zero float drift).
         let saved_tether_mu: Vec<f64> = eval_pids.iter().map(|&pid| u.tether_mu[pid]).collect();
         let saved_nb_f: Vec<f64> = nb_ids.iter().map(|&k| active_final[k].f).collect();
-        for (&pid, e) in active_final[idx].pix_idx.iter().zip(active_final[idx].supp.iter()) {
+        for (&pid, e) in active_final[idx]
+            .pix_idx
+            .iter()
+            .zip(active_final[idx].supp.iter())
+        {
             u.tether_mu[pid] = (u.tether_mu[pid] - f_hat * e.unit_mu).max(0.0);
         }
         if !nb_ids.is_empty() {
@@ -2181,7 +2205,11 @@ fn solve_component_omp(
                     let old_f = active_final[k].f;
                     let mut g = 0.0;
                     let mut h = 0.0;
-                    for (&pid, e) in active_final[k].pix_idx.iter().zip(active_final[k].supp.iter()) {
+                    for (&pid, e) in active_final[k]
+                        .pix_idx
+                        .iter()
+                        .zip(active_final[k].supp.iter())
+                    {
                         let mu = (u.mu0[pid] + u.tether_mu[pid]).max(1e-12);
                         let w = 1.0 / (1.0 + u.phi[pid] * mu);
                         g += ((u.y[pid] - mu) / mu) * w * e.unit_mu;
@@ -2195,7 +2223,11 @@ fn solve_component_omp(
                     let df = new_f - old_f;
                     if df.abs() > 0.0 {
                         active_final[k].f = new_f;
-                        for (&pid, e) in active_final[k].pix_idx.iter().zip(active_final[k].supp.iter()) {
+                        for (&pid, e) in active_final[k]
+                            .pix_idx
+                            .iter()
+                            .zip(active_final[k].supp.iter())
+                        {
                             u.tether_mu[pid] = (u.tether_mu[pid] + df * e.unit_mu).max(0.0);
                         }
                         max_delta = max_delta.max(df.abs());
@@ -2222,7 +2254,11 @@ fn solve_component_omp(
         let mut sp_phi = Vec::with_capacity(active_final[idx].supp.len());
         let mut s_obs = 0.0;
 
-        for (&pid, e) in active_final[idx].pix_idx.iter().zip(active_final[idx].supp.iter()) {
+        for (&pid, e) in active_final[idx]
+            .pix_idx
+            .iter()
+            .zip(active_final[idx].supp.iter())
+        {
             let y = u.y[pid];
             let phi = u.phi[pid];
             let mu_null = (u.mu0[pid] + u.tether_mu[pid]).max(1e-12);
@@ -2281,7 +2317,11 @@ fn solve_component_omp(
                 // Remove the rejected spike's tether contribution so subsequent tethers in this component
                 // do not inherit a phantom neighbor halo.
                 active_final[idx].f = 0.0;
-                for (&pid, e) in active_final[idx].pix_idx.iter().zip(active_final[idx].supp.iter()) {
+                for (&pid, e) in active_final[idx]
+                    .pix_idx
+                    .iter()
+                    .zip(active_final[idx].supp.iter())
+                {
                     u.tether_mu[pid] = (u.tether_mu[pid] - f_hat * e.unit_mu).max(0.0);
                 }
                 continue;
@@ -2290,7 +2330,9 @@ fn solve_component_omp(
 
         // Per-scale, distance-stratified spatial-correlation Genomic-Control calibrated LRT (`lrt / tau(s_bp)`).
         let s_bp_t = ((b - a) as f64) * (mat.resolution as f64);
-        let tau_t = tau_scales[active_final[idx].scale_idx].at_bp(s_bp_t).max(1.0);
+        let tau_t = tau_scales[active_final[idx].scale_idx]
+            .at_bp(s_bp_t)
+            .max(1.0);
         let lrt_cal = lrt / tau_t;
         let p_raw = if support_mu_null >= 15.0 {
             half_chi2_sf(lrt_cal)
@@ -2388,9 +2430,17 @@ fn fit_single_tether_gain(
             continue;
         }
         let (y, mu_base, phi) = if let Some(&pid) = pix_map.get(&(e.i, e.j)) {
-            (pix_y[pid], (pix_mu0[pid] + pix_tether_mu[pid]).max(1e-12), pix_phi[pid])
+            (
+                pix_y[pid],
+                (pix_mu0[pid] + pix_tether_mu[pid]).max(1e-12),
+                pix_phi[pid],
+            )
         } else {
-            (mat.get(ei, ej), model.mu_bg_stripe(ei, ej).max(1e-12), model.phi_at(ej - ei))
+            (
+                mat.get(ei, ej),
+                model.mu_bg_stripe(ei, ej).max(1e-12),
+                model.phi_at(ej - ei),
+            )
         };
         vals.push((y, mu_base, phi, e.unit_mu));
     }
@@ -2477,8 +2527,7 @@ fn compute_valley_eb_from_obs(ins: &DiamondInsulation, obs_res: &[f64]) -> Vec<f
         let right_rise = (max_right - sk).max(0.0);
         let d_raw = (-sk).min(left_rise.min(right_rise));
         if d_raw > 0.0 {
-            let var_k =
-                (1.0 / (obs_res[k] + 1.0) + 1.0 / (ins.exp_d[k] + 1.0)) * inv_ln2_sq + 0.02;
+            let var_k = (1.0 / (obs_res[k] + 1.0) + 1.0 / (ins.exp_d[k] + 1.0)) * inv_ln2_sq + 0.02;
             out_v[k] = d_raw * (0.25 / (0.25 + var_k));
         }
     }
@@ -2609,12 +2658,24 @@ fn compute_extrusion_fraction(
             }
             (obs, exp, sum_phi_mu2)
         };
-        let (ll_y, ll_e, ll_pm2) =
-            box_oe(a + r_excl, a + r_excl + q_bins, b - r_excl - q_bins, b - r_excl);
-        let (ul_y, ul_e, ul_pm2) =
-            box_oe(a - r_excl - q_bins, a - r_excl, b - r_excl - q_bins, b - r_excl);
-        let (lr_y, lr_e, lr_pm2) =
-            box_oe(a + r_excl, a + r_excl + q_bins, b + r_excl, b + r_excl + q_bins);
+        let (ll_y, ll_e, ll_pm2) = box_oe(
+            a + r_excl,
+            a + r_excl + q_bins,
+            b - r_excl - q_bins,
+            b - r_excl,
+        );
+        let (ul_y, ul_e, ul_pm2) = box_oe(
+            a - r_excl - q_bins,
+            a - r_excl,
+            b - r_excl - q_bins,
+            b - r_excl,
+        );
+        let (lr_y, lr_e, lr_pm2) = box_oe(
+            a + r_excl,
+            a + r_excl + q_bins,
+            b + r_excl,
+            b + r_excl + q_bins,
+        );
         if ll_e >= 2.0 && (ul_e + lr_e) >= 4.0 {
             let r_ll = (ll_y + 1.0) / (ll_e + 1.0);
             let cross_y = ul_y + lr_y;
@@ -2836,9 +2897,8 @@ fn compute_extrusion_fraction(
         }
     }
     if nf_in_e >= 1.5 && nf_out_e >= 1.5 {
-        let log_nf = (((nf_in_y + 1.0) / (nf_in_e + 1.0))
-            / ((nf_out_y + 1.0) / (nf_out_e + 1.0)))
-        .ln();
+        let log_nf =
+            (((nf_in_y + 1.0) / (nf_in_e + 1.0)) / ((nf_out_y + 1.0) / (nf_out_e + 1.0))).ln();
         let var_nf = (1.0 / (nf_in_y + 1.0) + nf_in_pm2 / ((nf_in_e + 1.0) * (nf_in_e + 1.0)))
             + (1.0 / (nf_out_y + 1.0) + nf_out_pm2 / ((nf_out_e + 1.0) * (nf_out_e + 1.0)));
         s_near = (log_nf * (0.25 / (0.25 + var_nf))).clamp(-1.5, 2.5);
@@ -2852,10 +2912,10 @@ fn compute_extrusion_fraction(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::band::ChromBundle;
     use super::super::model1d::{Model1DConfig, fit_model_1d};
     use super::super::psf::rouse_bridge_raw;
+    use super::*;
 
     #[test]
     fn omp_unmasks_clustered_ep_microcompartments_and_rejects_1bin_technical_spike() {
@@ -2910,13 +2970,15 @@ mod tests {
                 let mut mu = 40.0 * d.powf(-1.15);
                 let l1_1 = i.abs_diff(30) + j.abs_diff(60);
                 if l1_1 <= r1 {
-                    let taper = 0.5 * (1.0 + (std::f64::consts::PI * (l1_1 as f64) / ((r1 + 1) as f64)).cos());
+                    let taper = 0.5
+                        * (1.0 + (std::f64::consts::PI * (l1_1 as f64) / ((r1 + 1) as f64)).cos());
                     let psi = rouse_bridge_raw(30, 60, i, j, 1_000, 1.2, &psf_cfg) / peak1 * taper;
                     mu += 28.0 * psi;
                 }
                 let l1_2 = i.abs_diff(34) + j.abs_diff(60);
                 if l1_2 <= r2 {
-                    let taper = 0.5 * (1.0 + (std::f64::consts::PI * (l1_2 as f64) / ((r2 + 1) as f64)).cos());
+                    let taper = 0.5
+                        * (1.0 + (std::f64::consts::PI * (l1_2 as f64) / ((r2 + 1) as f64)).cos());
                     let psi = rouse_bridge_raw(34, 60, i, j, 1_000, 1.2, &psf_cfg) / peak2 * taper;
                     mu += 25.0 * psi;
                 }
@@ -2931,7 +2993,14 @@ mod tests {
             }
         }
 
-        let mat = BandMatrix::from_triplets("chrMicro".into(), (n as u64) * 1_000, 1_000, n, max_d, &triplets);
+        let mat = BandMatrix::from_triplets(
+            "chrMicro".into(),
+            (n as u64) * 1_000,
+            1_000,
+            n,
+            max_d,
+            &triplets,
+        );
         let mask = BinMask::from_valid(vec![true; n], 1_000);
         let bundle = ChromBundle {
             matrix: mat,
@@ -2939,7 +3008,12 @@ mod tests {
             coarse_cis: None,
         };
         let m = fit_model_1d(&bundle, &Model1DConfig::default());
-        let out = deconvolve_chrom(&bundle.matrix, &bundle.mask, &m, &DeconvolveConfig::default());
+        let out = deconvolve_chrom(
+            &bundle.matrix,
+            &bundle.mask,
+            &m,
+            &DeconvolveConfig::default(),
+        );
 
         let has_loop1 = out
             .loops
@@ -2955,8 +3029,15 @@ mod tests {
             .any(|l| (l.bin1 as usize).abs_diff(80) <= 1 && (l.bin2 as usize).abs_diff(105) <= 1);
 
         assert!(has_loop1, "missed E-P loop (30, 60); loops={:?}", out.loops);
-        assert!(has_loop2, "missed clustered E-P loop (34, 60); loops={:?}", out.loops);
-        assert!(!has_spike, "1-bin technical spike (80, 105) should have been rejected!");
+        assert!(
+            has_loop2,
+            "missed clustered E-P loop (34, 60); loops={:?}",
+            out.loops
+        );
+        assert!(
+            !has_spike,
+            "1-bin technical spike (80, 105) should have been rejected!"
+        );
         assert!(out.n_spikes_rejected >= 1, "expected >= 1 spike rejected");
     }
 
@@ -2967,7 +3048,9 @@ mod tests {
         let max_d = 180usize;
         let res = 1_000u64;
         let kappa1 = 0.55f64;
-        let c: Vec<f64> = (0..n).map(|i| if (100..200).contains(&i) { 1.0 } else { -1.0 }).collect();
+        let c: Vec<f64> = (0..n)
+            .map(|i| if (100..200).contains(&i) { 1.0 } else { -1.0 })
+            .collect();
 
         let make_model = |mat: BandMatrix| {
             let mask = BinMask::from_valid(vec![true; n], res);
@@ -3004,7 +3087,14 @@ mod tests {
                 }
             }
         }
-        let mat_comp = BandMatrix::from_triplets("chrComp".into(), (n as u64) * res, res, n, max_d, &comp_trips);
+        let mat_comp = BandMatrix::from_triplets(
+            "chrComp".into(),
+            (n as u64) * res,
+            res,
+            n,
+            max_d,
+            &comp_trips,
+        );
         let (b_comp, m_comp) = make_model(mat_comp);
         let ins_comp = compute_diamond_insulation(&b_comp.matrix, &b_comp.mask, &m_comp)
             .expect("expected valid diamond insulation on 300-bin chrComp");
@@ -3043,7 +3133,8 @@ mod tests {
                 }
             }
         }
-        let mat_tad = BandMatrix::from_triplets("chrTad".into(), (n as u64) * res, res, n, max_d, &tad_trips);
+        let mat_tad =
+            BandMatrix::from_triplets("chrTad".into(), (n as u64) * res, res, n, max_d, &tad_trips);
         let (b_tad, mut m_tad) = make_model(mat_tad);
         m_tad.c.fill(0.0);
         m_tad.kappa1 = 0.0;
@@ -3086,7 +3177,8 @@ mod tests {
                 nb_trips.push((i as u32, j as u32, mu as f32));
             }
         }
-        let mat_nb = BandMatrix::from_triplets("chrNb".into(), (n as u64) * res, res, n, max_d, &nb_trips);
+        let mat_nb =
+            BandMatrix::from_triplets("chrNb".into(), (n as u64) * res, res, n, max_d, &nb_trips);
         let (b_nb, mut m_nb) = make_model(mat_nb);
         m_nb.c.fill(0.0);
         m_nb.kappa1 = 0.0;
@@ -3141,15 +3233,22 @@ mod tests {
                 let mut mu = 120.0 * d.powf(-1.1);
                 let l1 = i.abs_diff(80) + j.abs_diff(105);
                 if l1 <= r_ep {
-                    let taper =
-                        0.5 * (1.0 + (std::f64::consts::PI * (l1 as f64) / ((r_ep + 1) as f64)).cos());
+                    let taper = 0.5
+                        * (1.0 + (std::f64::consts::PI * (l1 as f64) / ((r_ep + 1) as f64)).cos());
                     let psi = rouse_bridge_raw(80, 105, i, j, 1_000, 1.15, &psf_ep) / pk_ep * taper;
                     mu += 250.0 * psi;
                 }
                 ep_trips.push((i as u32, j as u32, mu.round() as f32));
             }
         }
-        let mat_ep = BandMatrix::from_triplets("chrEpShort".into(), (n_ep as u64) * 1_000, 1_000, n_ep, max_d_ep, &ep_trips);
+        let mat_ep = BandMatrix::from_triplets(
+            "chrEpShort".into(),
+            (n_ep as u64) * 1_000,
+            1_000,
+            n_ep,
+            max_d_ep,
+            &ep_trips,
+        );
         let mask_ep = BinMask::from_valid(vec![true; n_ep], 1_000);
         let b_ep = ChromBundle {
             matrix: mat_ep,
@@ -3157,7 +3256,12 @@ mod tests {
             coarse_cis: None,
         };
         let m_ep = fit_model_1d(&b_ep, &Model1DConfig::default());
-        let out_ep = deconvolve_chrom(&b_ep.matrix, &b_ep.mask, &m_ep, &DeconvolveConfig::default());
+        let out_ep = deconvolve_chrom(
+            &b_ep.matrix,
+            &b_ep.mask,
+            &m_ep,
+            &DeconvolveConfig::default(),
+        );
         let ep_hit = out_ep
             .loops
             .iter()
@@ -3195,7 +3299,8 @@ mod tests {
                 }
             }
         }
-        let mat = BandMatrix::from_triplets("chrSV".into(), (n as u64) * res, res, n, max_d, &trips);
+        let mat =
+            BandMatrix::from_triplets("chrSV".into(), (n as u64) * res, res, n, max_d, &trips);
         let mask = BinMask::from_valid(vec![true; n], res);
         let bundle = ChromBundle {
             matrix: mat,
@@ -3295,7 +3400,8 @@ mod tests {
                     .find(|l| {
                         let pa = (l.start1 + l.end1) as f64 * 0.5;
                         let pb = (l.start2 + l.end2) as f64 * 0.5;
-                        (pa - ca).abs() <= res_f.max(2_500.0) && (pb - cb).abs() <= res_f.max(2_500.0)
+                        (pa - ca).abs() <= res_f.max(2_500.0)
+                            && (pb - cb).abs() <= res_f.max(2_500.0)
                     })
                     .map(|l| l.rel_occupancy)
                     .unwrap_or(0.0)
@@ -3306,9 +3412,18 @@ mod tests {
         let (p40_1k, p160_1k) = run_res(1_000);
         let (p40_2k, p160_2k) = run_res(2_000);
         let (p40_5k, p160_5k) = run_res(5_000);
-        assert!(p40_1k > 0.0 && p160_1k > 0.0, "1kb loops missed: {p40_1k}, {p160_1k}");
-        assert!(p40_2k > 0.0 && p160_2k > 0.0, "2kb loops missed: {p40_2k}, {p160_2k}");
-        assert!(p40_5k > 0.0 && p160_5k > 0.0, "5kb loops missed: {p40_5k}, {p160_5k}");
+        assert!(
+            p40_1k > 0.0 && p160_1k > 0.0,
+            "1kb loops missed: {p40_1k}, {p160_1k}"
+        );
+        assert!(
+            p40_2k > 0.0 && p160_2k > 0.0,
+            "2kb loops missed: {p40_2k}, {p160_2k}"
+        );
+        assert!(
+            p40_5k > 0.0 && p160_5k > 0.0,
+            "5kb loops missed: {p40_5k}, {p160_5k}"
+        );
     }
 
     #[test]
@@ -3329,7 +3444,14 @@ mod tests {
                 }
             }
         }
-        let mat = BandMatrix::from_triplets("chrHiIgnore".into(), (n as u64) * 100, 100, n, max_d, &trips);
+        let mat = BandMatrix::from_triplets(
+            "chrHiIgnore".into(),
+            (n as u64) * 100,
+            100,
+            n,
+            max_d,
+            &trips,
+        );
         let mask = BinMask {
             valid: vec![true; n],
             cooler_weight: None,
@@ -3394,7 +3516,8 @@ mod tests {
                         continue;
                     }
                     let u = next_u();
-                    if u < 1.0 - 0.0331 * x.powi(4) || u.ln() < 0.5 * x * x + d * (1.0 - v + v.ln()) {
+                    if u < 1.0 - 0.0331 * x.powi(4) || u.ln() < 0.5 * x * x + d * (1.0 - v + v.ln())
+                    {
                         break d * v;
                     }
                 };
@@ -3449,8 +3572,8 @@ mod tests {
                     if j >= n {
                         break;
                     }
-                    let base = if res == 1_000 { 18.0 } else { 28.0 }
-                        * ((d as f64) / 10.0).powf(-1.08);
+                    let base =
+                        if res == 1_000 { 18.0 } else { 28.0 } * ((d as f64) / 10.0).powf(-1.08);
                     let patch = if add_patch && (90..130).contains(&i) && (90..130).contains(&j) {
                         1.4
                     } else {
@@ -3464,7 +3587,11 @@ mod tests {
                             for dj in -corr_rad..=corr_rad {
                                 let ni = i as isize + di;
                                 let nj = j as isize + dj;
-                                if ni >= 0 && nj > ni && (nj as usize) < n && ((nj - ni) as usize) <= max_d {
+                                if ni >= 0
+                                    && nj > ni
+                                    && (nj as usize) < n
+                                    && ((nj - ni) as usize) <= max_d
+                                {
                                     s += get_z(ni as usize, nj as usize);
                                     cnt += 1.0;
                                 }
@@ -3482,14 +3609,8 @@ mod tests {
                     }
                 }
             }
-            let mat = BandMatrix::from_triplets(
-                label.into(),
-                (n as u64) * res,
-                res,
-                n,
-                max_d,
-                &trips,
-            );
+            let mat =
+                BandMatrix::from_triplets(label.into(), (n as u64) * res, res, n, max_d, &trips);
             let mask = BinMask::from_valid(vec![true; n], res);
             let bundle = ChromBundle {
                 matrix: mat,

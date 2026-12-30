@@ -71,7 +71,13 @@ pub fn chrom_data_to_bundle(data: &ChromData) -> ChromBundle {
         .weights
         .iter()
         .zip(data.bins.valid.iter())
-        .map(|(&w, &ok)| if ok && w > 0.0 && w.is_finite() { w } else { f64::NAN })
+        .map(|(&w, &ok)| {
+            if ok && w > 0.0 && w.is_finite() {
+                w
+            } else {
+                f64::NAN
+            }
+        })
         .collect();
 
     let mask = BinMask {
@@ -250,8 +256,7 @@ fn detect_insulation_barriers_from(
 
     let proms: Vec<f64> = cands.iter().map(|c| c.1).collect();
     let thr = li_threshold(&proms);
-    let mut filtered: Vec<(usize, f64, f64)> =
-        cands.into_iter().filter(|c| c.1 >= thr).collect();
+    let mut filtered: Vec<(usize, f64, f64)> = cands.into_iter().filter(|c| c.1 >= thr).collect();
     filtered.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     let nms_r = ((20_000u64 / bp) as usize).clamp(2, (w_bins / 2).max(2));
     let mut taken = vec![false; n_edges];
@@ -299,10 +304,7 @@ fn detect_insulation_barriers_from(
 }
 
 /// Run the full 1D + sparse OMP PSF deconvolution + 2D local guard pipeline on one chromosome.
-pub fn call_chrom_deconvolve(
-    data: &ChromData,
-    cfg: &DeconvCallConfig,
-) -> ChromDeconvResult {
+pub fn call_chrom_deconvolve(data: &ChromData, cfg: &DeconvCallConfig) -> ChromDeconvResult {
     let bundle = chrom_data_to_bundle(data);
     let model = fit_model_1d(&bundle, &cfg.model1d);
     let ins = compute_diamond_insulation(&bundle.matrix, &bundle.mask, &model);
@@ -355,10 +357,7 @@ pub fn apply_global_bh_fdr(loops: &mut Vec<BiophysicalLoop>, total_m_eff: usize,
 }
 
 /// Write deconvolved chromatin loops in clean BEDPE format (compatible with `lynxpoint refine`).
-pub fn write_deconv_loops_bedpe<W: Write>(
-    mut w: W,
-    loops: &[BiophysicalLoop],
-) -> io::Result<()> {
+pub fn write_deconv_loops_bedpe<W: Write>(mut w: W, loops: &[BiophysicalLoop]) -> io::Result<()> {
     writeln!(
         w,
         "chrom1\tstart1\tend1\tchrom2\tstart2\tend2\tname\tscore\tstrand1\tstrand2\t\
@@ -448,9 +447,8 @@ pub fn write_chrom_stripes_bed<W: Write>(
 ) -> io::Result<()> {
     let bp = m.resolution;
     let lam_bp = m.lambda_bins * (bp as f64);
-    let mut entries: Vec<(u64, u64, f64, char)> = Vec::with_capacity(
-        m.active_right_stripes.len() + m.active_left_stripes.len(),
-    );
+    let mut entries: Vec<(u64, u64, f64, char)> =
+        Vec::with_capacity(m.active_right_stripes.len() + m.active_left_stripes.len());
     for &i in &m.active_right_stripes {
         let s = ((i as u64) * bp).min(chrom_len_bp);
         let e = (s + bp).min(chrom_len_bp);

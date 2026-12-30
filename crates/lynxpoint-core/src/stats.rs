@@ -204,11 +204,7 @@ pub fn benjamini_hochberg(p_values: &[f64]) -> Vec<f64> {
     }
 
     let mut order: Vec<usize> = (0..m).collect();
-    order.sort_unstable_by(|&a, &b| {
-        p_values[a]
-            .total_cmp(&p_values[b])
-            .then_with(|| a.cmp(&b))
-    });
+    order.sort_unstable_by(|&a, &b| p_values[a].total_cmp(&p_values[b]).then_with(|| a.cmp(&b)));
 
     let m_f = m as f64;
     let mut q_values = vec![1.0f64; m];
@@ -217,7 +213,9 @@ pub fn benjamini_hochberg(p_values: &[f64]) -> Vec<f64> {
     for rank_rev in (0..m).rev() {
         let idx = order[rank_rev];
         let rank = (rank_rev + 1) as f64;
-        let adj = (p_values[idx] * m_f / rank).min(running_min).clamp(0.0, 1.0);
+        let adj = (p_values[idx] * m_f / rank)
+            .min(running_min)
+            .clamp(0.0, 1.0);
         running_min = adj;
         q_values[idx] = adj;
     }
@@ -509,7 +507,10 @@ mod tests {
 
         // Deep tail down to ~1e-250
         let p_deep = poisson_sf(200.0, 5.0);
-        assert!(p_deep > 0.0 && p_deep < 1e-200, "unexpected p_deep={p_deep:e}");
+        assert!(
+            p_deep > 0.0 && p_deep < 1e-200,
+            "unexpected p_deep={p_deep:e}"
+        );
         // Strictly monotone in obs (essential for multi-scale tie-breaking!)
         assert!(poisson_sf(201.0, 5.0) < p_deep);
     }
@@ -565,7 +566,9 @@ mod tests {
 
     #[test]
     fn histogram_bh_matches_full_array_scoring_exact() {
-        let obs = vec![1.0, 2.0, 5.0, 5.0, 12.0, 20.0, 4500.0, 4500.0, 3.0, 8.0, 15.0];
+        let obs = vec![
+            1.0, 2.0, 5.0, 5.0, 12.0, 20.0, 4500.0, 4500.0, 3.0, 8.0, 15.0,
+        ];
         let exp = vec![0.3, 0.9, 1.0, 0.5, 0.8, 0.4, 2.5, 2.4, 2.1, 2.6, 0.95];
         let (p_full, q_full) = score_lambda_chunks(&obs, &exp);
 

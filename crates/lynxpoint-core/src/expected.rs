@@ -180,9 +180,7 @@ pub fn balance_ice_masked(
         return BinMetadata::from_weights(Vec::new(), false, cfg.ignore_diags);
     }
 
-    let is_masked = |idx: usize| -> bool {
-        blacklisted.is_some_and(|m| idx < m.len() && m[idx])
-    };
+    let is_masked = |idx: usize| -> bool { blacklisted.is_some_and(|m| idx < m.len() && m[idx]) };
 
     // Step 1: initial marginal counts and nnz per bin (symmetric cis within band, d >= ignore_diags),
     // strictly excluding blacklisted bins so repeat hotspots cannot distort marginals or MAD cutoffs.
@@ -441,9 +439,7 @@ pub fn balance_robust_masked(
         return BinMetadata::from_weights(vec![0.0; n], false, cfg.ignore_diags);
     }
 
-    let is_masked = |idx: usize| -> bool {
-        blacklisted.is_some_and(|m| idx < m.len() && m[idx])
-    };
+    let is_masked = |idx: usize| -> bool { blacklisted.is_some_and(|m| idx < m.len() && m[idx]) };
 
     // Step 1: initial marginal counts and nnz per bin strictly excluding blacklisted bins.
     let mut nnz = vec![0usize; n];
@@ -580,7 +576,10 @@ pub fn balance_robust_masked(
     }
 
     let mut u = vec![0.0f64; n];
-    let mut b: Vec<f64> = active.iter().map(|&ok| if ok { 1.0 } else { 0.0 }).collect();
+    let mut b: Vec<f64> = active
+        .iter()
+        .map(|&ok| if ok { 1.0 } else { 0.0 })
+        .collect();
 
     if max_u == 0.0 || cfg.max_iters == 0 {
         let mut weights = vec![0.0f64; n];
@@ -832,7 +831,10 @@ pub fn balance_robust_masked(
                 u_raw[i] = 0.0;
                 continue;
             }
-            if obs_active[i] <= 0.0 || hess[i] <= 1e-12 || !hess[i].is_finite() || !grad[i].is_finite()
+            if obs_active[i] <= 0.0
+                || hess[i] <= 1e-12
+                || !hess[i].is_finite()
+                || !grad[i].is_finite()
             {
                 active[i] = false;
                 b[i] = 0.0;
@@ -979,7 +981,10 @@ struct Radix2FftPlan {
 
 impl Radix2FftPlan {
     fn new(len: usize) -> Self {
-        assert!(len.is_power_of_two() && len >= 2, "FFT length must be a power of 2 >= 2");
+        assert!(
+            len.is_power_of_two() && len >= 2,
+            "FFT length must be a power of 2 >= 2"
+        );
         let bits = len.trailing_zeros();
         let mut bitrev = vec![0usize; len];
         for (i, slot) in bitrev.iter_mut().enumerate() {
@@ -1111,27 +1116,26 @@ mod tests {
     fn expected_curve_marks_zero_valid_pair_diagonals_as_nan() {
         // Only bins 0 and 2 are valid -> valid pairs exist only at d = 0 and d = 2.
         // Diagonals d = 3, 4 have valid_pairs[d] == 0 and must be NaN.
-        let mat = ChromMatrix::from_triplets(
-            "chr1".into(),
-            50_000,
-            10_000,
-            5,
-            4,
-            vec![(0, 2, 12.0)],
-        );
-        let bins = BinMetadata::from_weights(
-            vec![0.5, f64::NAN, 0.5, f64::NAN, f64::NAN],
-            false,
-            2,
-        );
+        let mat =
+            ChromMatrix::from_triplets("chr1".into(), 50_000, 10_000, 5, 4, vec![(0, 2, 12.0)]);
+        let bins =
+            BinMetadata::from_weights(vec![0.5, f64::NAN, 0.5, f64::NAN, f64::NAN], false, 2);
         let exp = ExpectedCurve::compute(&mat, &bins, 4);
         assert_eq!(exp.valid_pairs[2], 1);
         assert!((exp.values[2] - 3.0).abs() < 1e-12);
         assert_eq!(exp.valid_pairs[3], 0);
-        assert!(exp.values[3].is_nan(), "expected NaN at d=3, got {}", exp.values[3]);
+        assert!(
+            exp.values[3].is_nan(),
+            "expected NaN at d=3, got {}",
+            exp.values[3]
+        );
         assert!(exp.get(3).is_nan());
         assert_eq!(exp.valid_pairs[4], 0);
-        assert!(exp.values[4].is_nan(), "expected NaN at d=4, got {}", exp.values[4]);
+        assert!(
+            exp.values[4].is_nan(),
+            "expected NaN at d=4, got {}",
+            exp.values[4]
+        );
     }
 
     #[test]
@@ -1239,7 +1243,10 @@ mod tests {
                 tol: 1e-5,
             },
         );
-        assert!(!bins_orphan.valid[0], "bin with s[i]==0 in final rescale must be zeroed");
+        assert!(
+            !bins_orphan.valid[0],
+            "bin with s[i]==0 in final rescale must be zeroed"
+        );
         assert_eq!(bins_orphan.weights[0], 0.0);
     }
 
@@ -1293,10 +1300,22 @@ mod tests {
         let max_d = 45usize;
         let ignore_diags = 2usize;
         let b: Vec<f64> = (0..n)
-            .map(|i| if i % 11 == 0 { 0.0 } else { 0.4 + 0.15 * ((i % 7) as f64) })
+            .map(|i| {
+                if i % 11 == 0 {
+                    0.0
+                } else {
+                    0.4 + 0.15 * ((i % 7) as f64)
+                }
+            })
             .collect();
         let e: Vec<f64> = (0..=max_d)
-            .map(|d| if d < ignore_diags { 0.0 } else { 10.0 / (d as f64) })
+            .map(|d| {
+                if d < ignore_diags {
+                    0.0
+                } else {
+                    10.0 / (d as f64)
+                }
+            })
             .collect();
 
         let l = (n + max_d).max(2 * max_d + 1).next_power_of_two();
@@ -1308,7 +1327,9 @@ mod tests {
         plan.fft_in_place(&mut b_re, &mut b_im, false);
 
         // Autocorrelation S_b(d)
-        let mut p_re: Vec<f64> = (0..l).map(|k| b_re[k] * b_re[k] + b_im[k] * b_im[k]).collect();
+        let mut p_re: Vec<f64> = (0..l)
+            .map(|k| b_re[k] * b_re[k] + b_im[k] * b_im[k])
+            .collect();
         let mut p_im = vec![0.0; l];
         plan.fft_in_place(&mut p_re, &mut p_im, true);
         for d in ignore_diags..=max_d {
@@ -1434,7 +1455,10 @@ mod tests {
 
         // 1. Check geometric mean of robust weights == 1.0 and strict clamp adherence.
         let geo_mean_ln: f64 = rob_bins.weights.iter().map(|w| w.ln()).sum::<f64>() / (n as f64);
-        assert!(geo_mean_ln.abs() < 1e-9, "geometric mean log-weight should be 0, got {geo_mean_ln}");
+        assert!(
+            geo_mean_ln.abs() < 1e-9,
+            "geometric mean log-weight should be 0, got {geo_mean_ln}"
+        );
         for &w in &rob_bins.weights {
             assert!((0.25 - 1e-12..=4.0 + 1e-12).contains(&w));
         }
@@ -1489,8 +1513,7 @@ mod tests {
             mean_fold_map > mean_fold_ice * 1.25,
             "expected MAP-ridge robust E-P hub mean fold ({mean_fold_map:.2}) >> ICE ({mean_fold_ice:.2})"
         );
-        let map_geo_ln: f64 =
-            rob_map_bins.weights.iter().map(|w| w.ln()).sum::<f64>() / (n as f64);
+        let map_geo_ln: f64 = rob_map_bins.weights.iter().map(|w| w.ln()).sum::<f64>() / (n as f64);
         assert!(
             map_geo_ln.abs() < 1e-9,
             "MAP-ridge geometric mean log-weight should be 0, got {map_geo_ln}"
@@ -1540,10 +1563,22 @@ mod tests {
             noisy_trips.push((500, 500 + d, 25_000.0));
         }
 
-        let mat_clean =
-            ChromMatrix::from_triplets("chrD".into(), (n as u64) * 1000, 1000, n, max_d, clean_trips);
-        let mat_noisy =
-            ChromMatrix::from_triplets("chrD".into(), (n as u64) * 1000, 1000, n, max_d, noisy_trips);
+        let mat_clean = ChromMatrix::from_triplets(
+            "chrD".into(),
+            (n as u64) * 1000,
+            1000,
+            n,
+            max_d,
+            clean_trips,
+        );
+        let mat_noisy = ChromMatrix::from_triplets(
+            "chrD".into(),
+            (n as u64) * 1000,
+            1000,
+            n,
+            max_d,
+            noisy_trips,
+        );
         let mut bl = vec![false; n];
         bl[500] = true;
 
@@ -1556,8 +1591,14 @@ mod tests {
             ..RobustConfig::default()
         };
 
-        let pool1 = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
-        let pool4 = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
+        let pool1 = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap();
+        let pool4 = rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .build()
+            .unwrap();
 
         let b1 = pool1.install(|| balance_robust_masked(&mat_noisy, cfg, Some(&bl)));
         let b4 = pool4.install(|| balance_robust_masked(&mat_noisy, cfg, Some(&bl)));
@@ -1565,8 +1606,14 @@ mod tests {
 
         assert!(!b1.valid[500]);
         assert_eq!(b1.weights[500], 0.0);
-        assert_eq!(b1.weights, b4.weights, "robust balancer must be bit-identical across -t 1 and -t 4");
-        assert_eq!(b1.weights, b_clean.weights, "blacklisted repeat hotspot must not alter non-blacklisted robust weights");
+        assert_eq!(
+            b1.weights, b4.weights,
+            "robust balancer must be bit-identical across -t 1 and -t 4"
+        );
+        assert_eq!(
+            b1.weights, b_clean.weights,
+            "blacklisted repeat hotspot must not alter non-blacklisted robust weights"
+        );
 
         // Verify orphan bin (passes min_nnz only via contacts to deactivated neighbors) is masked invalid,
         // NOT assigned weight == max_bias_fold!
@@ -1596,7 +1643,10 @@ mod tests {
                 ..RobustConfig::default()
             },
         );
-        assert!(!orphan_bins.valid[0], "orphan bin must be deactivated, not clamped to max_bias_fold");
+        assert!(
+            !orphan_bins.valid[0],
+            "orphan bin must be deactivated, not clamped to max_bias_fold"
+        );
         assert_eq!(orphan_bins.weights[0], 0.0);
         assert!(orphan_bins.valid[2] && orphan_bins.valid[4] && orphan_bins.valid[6]);
     }

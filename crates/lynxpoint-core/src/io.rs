@@ -249,7 +249,11 @@ impl CoolerReader {
 
     /// Load a single chromosome's banded cis contacts (`1 <= j - i <= max_dist_bins`)
     /// and balancing weights via streaming hyperslab reads.
-    pub fn load_chrom(&self, chrom_name: &str, opts: &CoolerLoadOptions) -> Result<ChromData, IoError> {
+    pub fn load_chrom(
+        &self,
+        chrom_name: &str,
+        opts: &CoolerLoadOptions,
+    ) -> Result<ChromData, IoError> {
         self.load_chrom_with_blacklist(chrom_name, opts, None)
     }
 
@@ -306,7 +310,11 @@ impl CoolerReader {
                 matrix.chrom_len_bp,
             )
         });
-        let bins = balance_matrix(&matrix, mode.with_ignore_diags(ignore_diags), bl_mask.as_deref());
+        let bins = balance_matrix(
+            &matrix,
+            mode.with_ignore_diags(ignore_diags),
+            bl_mask.as_deref(),
+        );
         Ok(ChromData { matrix, bins })
     }
 
@@ -447,8 +455,7 @@ impl CoolerReader {
 
                 let local_r = (u1 - bin_start) as usize;
                 let local_c = (u2 - bin_start) as u32;
-                if has_prev
-                    && (local_r < last_row || (local_r == last_row && local_c <= last_col))
+                if has_prev && (local_r < last_row || (local_r == last_row && local_c <= last_col))
                 {
                     is_sorted = false;
                 }
@@ -550,9 +557,8 @@ impl CoolerReader {
         } else {
             self.file.group(&self.uri.group)?
         };
-        let bl_mask = blacklist.map(|bl| {
-            bl.mask_for_chrom(&info.name, n_bins, self.resolution, info.length)
-        });
+        let bl_mask =
+            blacklist.map(|bl| bl.mask_for_chrom(&info.name, n_bins, self.resolution, info.length));
 
         // Load balancing weights (slice for this chromosome).
         let weight_path = format!("bins/{}", opts.weight_name);
@@ -737,10 +743,7 @@ pub fn read_pairs_header_chrom_sizes(path: &Path) -> Result<Vec<(String, u64)>, 
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("gz") || e.eq_ignore_ascii_case("bgz"));
     let mut reader: Box<dyn BufRead> = if is_gz {
-        Box::new(BufReader::with_capacity(
-            1 << 16,
-            MultiGzDecoder::new(file),
-        ))
+        Box::new(BufReader::with_capacity(1 << 16, MultiGzDecoder::new(file)))
     } else {
         Box::new(BufReader::with_capacity(1 << 16, file))
     };
@@ -934,10 +937,7 @@ pub fn load_pairs_pooled_multi_res_with_norm(
             .is_some_and(|e| e.eq_ignore_ascii_case("gz") || e.eq_ignore_ascii_case("bgz"));
 
         let mut reader: Box<dyn BufRead> = if is_gz {
-            Box::new(BufReader::with_capacity(
-                1 << 20,
-                MultiGzDecoder::new(file),
-            ))
+            Box::new(BufReader::with_capacity(1 << 20, MultiGzDecoder::new(file)))
         } else {
             Box::new(BufReader::with_capacity(1 << 20, file))
         };

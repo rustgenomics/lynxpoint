@@ -152,8 +152,14 @@ pub fn merge_multi_resolution(
     for (coarse_res, mut calls) in grouped {
         // Deterministic ordering within this resolution tier.
         calls.sort_unstable_by(|a, b| {
-            let ra = chrom_rank.get(a.chrom.as_str()).copied().unwrap_or(usize::MAX);
-            let rb = chrom_rank.get(b.chrom.as_str()).copied().unwrap_or(usize::MAX);
+            let ra = chrom_rank
+                .get(a.chrom.as_str())
+                .copied()
+                .unwrap_or(usize::MAX);
+            let rb = chrom_rank
+                .get(b.chrom.as_str())
+                .copied()
+                .unwrap_or(usize::MAX);
             ra.cmp(&rb)
                 .then_with(|| a.chrom.cmp(&b.chrom))
                 .then_with(|| a.start1.cmp(&b.start1))
@@ -601,7 +607,10 @@ mod tests {
                         mk_loop("chr1", 900_000, 925_000, 1_000, 40.0, 1e-7),
                     ],
                 ),
-                (5_000, vec![mk_loop("chr1", 100_000, 300_000, 5_000, 90.0, 1e-8)]),
+                (
+                    5_000,
+                    vec![mk_loop("chr1", 100_000, 300_000, 5_000, 90.0, 1e-8)],
+                ),
             ],
             &["chr1".into()],
             strict_cfg,

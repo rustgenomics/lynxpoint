@@ -446,8 +446,13 @@ mod tests {
             hv_fold: 1.5,
             sort_by_raw: true,
         };
-        let calls = cluster_enriched_pixels("chr1", 10_000_000, 10_000, &[stripe_px, valid_px], cfg);
-        assert_eq!(calls.len(), 1, "valid neighbor must not be swallowed/erased");
+        let calls =
+            cluster_enriched_pixels("chr1", 10_000_000, 10_000, &[stripe_px, valid_px], cfg);
+        assert_eq!(
+            calls.len(),
+            1,
+            "valid neighbor must not be swallowed/erased"
+        );
         assert_eq!((calls[0].bin1, calls[0].bin2), (51, 100));
         assert_eq!(calls[0].cluster_size, 2);
 

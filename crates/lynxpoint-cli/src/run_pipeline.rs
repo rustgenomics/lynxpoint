@@ -165,7 +165,11 @@ pub struct RunArgs {
     pub replace_coords: bool,
 
     /// Half-width (bp) used when `--replace-coords` is enabled (default: 100)
-    #[arg(long = "footprint-half-width", default_value_t = 100, requires = "replace_coords")]
+    #[arg(
+        long = "footprint-half-width",
+        default_value_t = 100,
+        requires = "replace_coords"
+    )]
     pub footprint_half_width: u64,
 
     /// Minimum cis separation (bp) for 1D distal tracks and extrusion polarity (default: 10000)
@@ -271,7 +275,10 @@ pub fn run_pipeline(args: &RunArgs) -> Result<()> {
     if !args.force {
         for p in [&loops_path, &refined_path] {
             if p.exists() {
-                bail!("Output '{}' already exists (pass --force to overwrite)", p.display());
+                bail!(
+                    "Output '{}' already exists (pass --force to overwrite)",
+                    p.display()
+                );
             }
         }
         for p in [&barriers_path, &stripes_path, &sv_path, &cooler_path]
@@ -279,7 +286,10 @@ pub fn run_pipeline(args: &RunArgs) -> Result<()> {
             .flatten()
         {
             if p.exists() {
-                bail!("Output '{}' already exists (pass --force to overwrite)", p.display());
+                bail!(
+                    "Output '{}' already exists (pass --force to overwrite)",
+                    p.display()
+                );
             }
         }
     }
@@ -476,8 +486,7 @@ mod tests {
         let coarse = TestCli::parse_from(["run", "in.pairs.gz", "-o", "out", "-r", "5000"]);
         assert_eq!(resolve_method(&coarse.run).unwrap(), CallMethod::Hiccups);
 
-        let multires =
-            TestCli::parse_from(["run", "in.pairs.gz", "-o", "out", "-r", "1000,5000"]);
+        let multires = TestCli::parse_from(["run", "in.pairs.gz", "-o", "out", "-r", "1000,5000"]);
         assert_eq!(resolve_method(&multires.run).unwrap(), CallMethod::Hiccups);
 
         let bad = TestCli::parse_from([
