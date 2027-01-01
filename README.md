@@ -1,5 +1,9 @@
 # Lynxpoint
 
+[![CI](https://github.com/rustgenomics/lynxpoint/actions/workflows/ci.yml/badge.svg)](https://github.com/rustgenomics/lynxpoint/actions/workflows/ci.yml)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25722257.svg)](https://doi.org/10.5281/zenodo.25722257)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 Pure-Rust (`#![forbid(unsafe_code)]`, zero C/HDF5 dependencies), CPU-only, bit-deterministic 3D-genome toolkit—taking raw 4DN contact pairs (`.pairs` / `.pairs.gz` / BGZF) or Coolers (`.cool` / `.mcool`) straight to balanced contact maps, chromatin loops, TAD barriers, directional extrusion stripes, and base-pair-resolved CTCF footprints, cohesin extrusion polarity, and four-strand quality control.
 
 ## Subcommands
